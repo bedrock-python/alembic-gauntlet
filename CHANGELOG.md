@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.3.1...alembic-gauntlet-v0.4.0) (2026-12-13)
+
+
+### Features
+
+* let Alembic own the transactions in migration tests ([#73](https://github.com/bedrock-python/alembic-gauntlet/issues/73)) ([f7a1a11](https://github.com/bedrock-python/alembic-gauntlet/commit/f7a1a114a3097c1a4f5af1ccfc655961b7a2df6d)), closes [#72](https://github.com/bedrock-python/alembic-gauntlet/issues/72)
+
 ## [0.3.1](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.3.0...alembic-gauntlet-v0.3.1) (2026-10-16)
 
 
