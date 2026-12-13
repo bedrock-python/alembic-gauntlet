@@ -41,6 +41,11 @@ async def _tables(engine: AsyncEngine, schema: str) -> set[str]:
         return set(await conn.run_sync(lambda sc: inspect(sc).get_table_names(schema=schema)))
 
 
+async def _search_path(engine: AsyncEngine) -> str | None:
+    async with engine.connect() as conn:
+        return await conn.scalar(text("SHOW search_path"))
+
+
 @pytest.mark.integration
 class TestAlembicTransactionMode(MigrationTestBase):
     """All seven tests pass on a history with autocommit blocks once Alembic owns the transactions."""
@@ -104,23 +109,32 @@ async def test__alembic_mode__failed_migration__commits_up_to_failure_and_schema
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("variants", [("concurrent",), ("concurrent", "failing")])
-async def test__alembic_mode__pooled_engine__search_path_does_not_leak(
-    migration_db_url: str, variants: tuple[str, ...]
-) -> None:
+async def test__alembic_mode__pooled_engine__search_path_does_not_leak(migration_db_url: str) -> None:
     engine = create_async_engine(migration_db_url, pool_size=1, max_overflow=0)
     try:
-        async with engine.connect() as conn:
-            default_path = await conn.scalar(text("SHOW search_path"))
+        default_path = await _search_path(engine)
 
         async for schema in create_isolated_migration_schema(migration_db_url):
-            try:
-                await run_alembic_upgrade(engine, _config(*variants), target_schema=schema, transaction_mode="alembic")
-            except DBAPIError:
-                assert "failing" in variants
+            await run_alembic_upgrade(engine, _config("concurrent"), target_schema=schema, transaction_mode="alembic")
 
-        async with engine.connect() as conn:
-            assert await conn.scalar(text("SHOW search_path")) == default_path
+        assert await _search_path(engine) == default_path
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+async def test__alembic_mode__pooled_engine_failed_migration__search_path_does_not_leak(migration_db_url: str) -> None:
+    engine = create_async_engine(migration_db_url, pool_size=1, max_overflow=0)
+    try:
+        default_path = await _search_path(engine)
+
+        async for schema in create_isolated_migration_schema(migration_db_url):
+            with pytest.raises(DBAPIError, match="division by zero"):
+                await run_alembic_upgrade(
+                    engine, _config("concurrent", "failing"), target_schema=schema, transaction_mode="alembic"
+                )
+
+        assert await _search_path(engine) == default_path
     finally:
         await engine.dispose()
 
