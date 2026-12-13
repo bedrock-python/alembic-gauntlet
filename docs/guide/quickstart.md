@@ -322,6 +322,14 @@ The same mistake can also show up as an error in an upgrade: if the stairway tes
 `DuplicateTable` or `DuplicateColumn` when it upgrades a revision the second time, that revision's
 `downgrade()` left the object behind.
 
+### Test fails: AssertionError in autocommit_block
+
+A migration uses `op.get_context().autocommit_block()`, for example for
+`CREATE INDEX CONCURRENTLY`, and the tests run it inside one outer transaction. Set
+`migration_transaction_mode = "alembic"` on the test class and check that `env.py` runs
+nothing on the injected connection before `context.configure()`; see
+[Migrations that leave the transaction](env-py.md#migrations-that-leave-the-transaction).
+
 ### Connection errors
 
 Verify database URL and credentials:

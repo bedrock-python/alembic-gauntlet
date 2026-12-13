@@ -152,6 +152,31 @@ the server whether the expressions are equal, so the spelling rarely matters:
 
 A serial or identity primary key is never compared.
 
+### migration_transaction_mode
+
+**Purpose**: Choose who owns the transactions while the tests upgrade and downgrade.
+
+```python
+from typing import ClassVar, Literal
+
+
+class TestMyMigrations(MigrationTestBase):
+    migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "alembic"
+```
+
+**Default**: `"outer"`: every upgrade and downgrade runs inside one transaction the
+runner opens, and a failed run rolls back.
+
+**`"alembic"`**: `env.py` gets a connection with no transaction open, so Alembic begins and
+commits its own. Use it when a migration has to leave the transaction:
+`autocommit_block()` with `CREATE INDEX CONCURRENTLY`, a commit between steps, or
+`transaction_per_migration`. `env.py` must then run nothing on the injected connection
+before `context.configure()`; see
+[Migrations that leave the transaction](env-py.md#migrations-that-leave-the-transaction).
+
+Any other value raises `ValueError`. The runners take the same choice as
+`transaction_mode=` when you call them yourself.
+
 ### allowed_index_prefixes
 
 **Purpose**: Allowed prefixes for index names.

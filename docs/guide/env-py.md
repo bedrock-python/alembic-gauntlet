@@ -142,6 +142,64 @@ it creates an isolated `test_mig_*` schema for each test.
 For the `public` schema you can skip both steps — PostgreSQL's default
 `search_path` already includes `public`.
 
+## Migrations that leave the transaction
+
+By default the runner opens one transaction and hands `env.py` a connection inside it.
+Alembic sees a transaction it did not begin and leaves it alone, so a migration that uses
+`autocommit_block()` fails on `assert self._transaction is not None`, and
+`transaction_per_migration` has no effect. Building an index with
+`CREATE INDEX CONCURRENTLY` is the usual case:
+
+```python
+def upgrade() -> None:
+    op.execute("CREATE INDEX IF NOT EXISTS ix_events_user_id ON ONLY events (user_id)")
+    with op.get_context().autocommit_block():
+        op.execute("CREATE INDEX CONCURRENTLY events_p1_user_id_idx ON events_p1 (user_id)")
+    op.execute("ALTER INDEX ix_events_user_id ATTACH PARTITION events_p1_user_id_idx")
+```
+
+For such a history, let Alembic own the transactions:
+
+```python
+class TestMigrations(MigrationTestBase):
+    migration_transaction_mode = "alembic"
+```
+
+The runner then sets `search_path` to the isolated schema for the whole session, commits,
+and hands `env.py` a connection with no transaction open. Alembic begins and commits its
+own transactions, as it does in production, and `transaction_per_migration` works too.
+After the run the connection is closed for good, so the session-level `search_path` cannot
+reach a pool.
+
+In this mode `env.py` must not run anything on the injected connection before
+`context.configure()`. SQLAlchemy 2 begins a transaction on the first statement, Alembic
+takes it for the caller's again, and `autocommit_block()` fails on the same `assert`. That
+includes the `CREATE SCHEMA` and `SET LOCAL search_path` from the example above: the schema
+exists and the path is set already.
+
+```python
+def run_injected(connection: Connection) -> None:
+    # Nothing on the connection before configure().
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        version_table_schema=version_table_schema,
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+if config.attributes.get("connection") is not None:
+    run_injected(config.attributes["connection"])
+else:
+    asyncio.run(run_migrations_online())
+```
+
+A failed run behaves differently too. In the default mode it rolls back. In `"alembic"`
+mode whatever Alembic committed before the failure stays: inside the isolated schema it is
+dropped with the schema at the end of the test, and anything a migration wrote outside the
+schema stays for good.
+
 ## Advisory locks
 
 For services with multiple replicas, take a PostgreSQL advisory lock before

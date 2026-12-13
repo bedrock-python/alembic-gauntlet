@@ -18,6 +18,7 @@ from alembic_gauntlet.utils.diff import (
     is_ignored_diff_item,
 )
 from alembic_gauntlet.utils.migrations import (
+    TransactionMode,
     get_all_revisions,
     get_current_revision,
     run_alembic_downgrade,
@@ -43,9 +44,14 @@ class MigrationConsistencyMixin:
           to Alembic in ``test_migrations_up_to_date``. Off by default, because a default
           present on one side only — a Python-side ``default=`` in the model, a
           ``server_default`` in the migration — is reported as drift.
+        - ``migration_transaction_mode: "outer" | "alembic"``: passed to the runners as
+          ``transaction_mode``. ``"outer"`` (the default) runs each upgrade and downgrade
+          inside one transaction; ``"alembic"`` lets Alembic own the transactions, which
+          ``autocommit_block()`` needs.
     """
 
     migration_diff_compare_server_default: ClassVar[bool] = False
+    migration_transaction_mode: ClassVar[TransactionMode] = "outer"
 
     async def test_stairway_upgrade_downgrade(
         self,
@@ -66,17 +72,26 @@ class MigrationConsistencyMixin:
         revisions = get_all_revisions(alembic_config)
         if not revisions:
             pytest.skip("No migrations found.")
+        mode = self.migration_transaction_mode
 
         for i, revision in enumerate(revisions):
             await run_alembic_upgrade(
-                migration_engine, alembic_config, target_schema=isolated_migration_schema, revision=revision
+                migration_engine,
+                alembic_config,
+                target_schema=isolated_migration_schema,
+                revision=revision,
+                transaction_mode=mode,
             )
             current = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
             assert current == revision, f"After upgrade to {revision!r}, got {current!r}."
 
             target = revisions[i - 1] if i > 0 else "base"
             await run_alembic_downgrade(
-                migration_engine, alembic_config, target_schema=isolated_migration_schema, revision=target
+                migration_engine,
+                alembic_config,
+                target_schema=isolated_migration_schema,
+                revision=target,
+                transaction_mode=mode,
             )
             expected = target if target != "base" else None
             current_after = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
@@ -85,7 +100,11 @@ class MigrationConsistencyMixin:
             )
 
             await run_alembic_upgrade(
-                migration_engine, alembic_config, target_schema=isolated_migration_schema, revision=revision
+                migration_engine,
+                alembic_config,
+                target_schema=isolated_migration_schema,
+                revision=revision,
+                transaction_mode=mode,
             )
             current_again = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
             assert current_again == revision, f"After upgrading back to {revision!r}, got {current_again!r}."
@@ -102,6 +121,7 @@ class MigrationConsistencyMixin:
             migration_engine,
             alembic_config,
             target_schema=isolated_migration_schema,
+            transaction_mode=self.migration_transaction_mode,
         )
 
         ignore_tables = DEFAULT_IGNORE_TABLES | frozenset(getattr(self, "migration_diff_ignore_tables", ()))
@@ -145,6 +165,7 @@ class MigrationConsistencyMixin:
             migration_engine,
             alembic_config,
             target_schema=isolated_migration_schema,
+            transaction_mode=self.migration_transaction_mode,
         )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
@@ -171,6 +192,7 @@ class MigrationConsistencyMixin:
             migration_engine,
             alembic_config,
             target_schema=isolated_migration_schema,
+            transaction_mode=self.migration_transaction_mode,
         )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
@@ -196,11 +218,13 @@ class MigrationConsistencyMixin:
         isolated_migration_schema: str,
     ) -> None:
         """Verify all migrations can be downgraded to base one by one."""
+        mode = self.migration_transaction_mode
         await run_alembic_upgrade(
             migration_engine,
             alembic_config,
             target_schema=isolated_migration_schema,
             revision="head",
+            transaction_mode=mode,
         )
 
         revisions = get_all_revisions(alembic_config)
@@ -217,6 +241,7 @@ class MigrationConsistencyMixin:
                 alembic_config,
                 target_schema=isolated_migration_schema,
                 revision=target,
+                transaction_mode=mode,
             )
 
         final = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)

@@ -67,7 +67,8 @@ Five nouns and one contract.
   dropped with `CASCADE`. One schema per test.
 * **The env.py contract** is the half you own. Before calling `alembic.command.upgrade` /
   `downgrade`, the runner sets `config.attributes["connection"]` (a live sync
-  `Connection`, already inside `engine.begin()`) and `config.attributes["target_schema"]`
+  `Connection`, already inside `engine.begin()`, or outside any transaction in `"alembic"`
+  transaction mode) and `config.attributes["target_schema"]`
   (the isolated schema name), and pops both in a `finally`. Your `env.py` must use the
   injected connection when it is there, and must put the version table and the
   `search_path` in `target_schema`. An `env.py` that ignores them migrates the wrong
@@ -138,16 +139,17 @@ base class.
 | Name | Kind | Signature and result |
 |---|---|---|
 | `MigrationTestBase` | class | the base class carrying all seven tests |
-| `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head") -> None` |
-| `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base") -> None` |
+| `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head", transaction_mode="outer") -> None` |
+| `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base", transaction_mode="outer") -> None` |
 | `get_current_revision` | coroutine | `(engine, target_schema="public") -> str | None` — `None` means base |
 | `get_all_revisions` | **sync** | `(alembic_config) -> list[str]`, base → head |
 | `create_isolated_migration_schema` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, one schema, dropped on close |
 | `SchemaValidationError` and four subclasses | exceptions | see [Errors](#errors) |
 
 `engine` is the first positional argument of every runner, and `alembic_config` the
-second. Both `target_schema` and `revision` are ordinary positional-or-keyword arguments;
-pass them by name.
+second. `target_schema`, `revision` and `transaction_mode` are ordinary positional-or-keyword
+arguments; pass them by name. `transaction_mode` is `"outer"` or `"alembic"` (rule 4); any
+other value raises `ValueError` before a connection is opened.
 
 ### `alembic_gauntlet.testing`
 
@@ -155,8 +157,8 @@ pass them by name.
 |---|---|
 | `MigrationTestBase` | the three mixins, plus `migration_diff_ignore_tables: ClassVar[list[str]] = []` |
 | `MigrationSchemaMixin` | the `isolated_migration_schema` fixture, and nothing else |
-| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, and `migration_diff_compare_server_default: ClassVar[bool] = False` |
-| `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution |
+| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False` and `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` |
+| `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` as above |
 | `MigrationDiff` | type alias `list[tuple[MigrateOperation, ...]]` — what `compare_metadata()` returns |
 
 ### Fixtures
@@ -192,6 +194,7 @@ message — there is no custom exception for a failed check.
 |---|---|---|
 | `migration_diff_ignore_tables` | `[]` | added to `DEFAULT_IGNORE_TABLES` (`{"alembic_version"}`) for the diff test, and drops those tables from the check constraint, enum and naming tests |
 | `migration_diff_compare_server_default` | `False` | passes `compare_server_default` to Alembic in the diff test; rule 9 below says what agrees and what is reported |
+| `migration_transaction_mode` | `"outer"` | passed as `transaction_mode` to every upgrade and downgrade the six database tests run; `"alembic"` lets Alembic own the transactions, rule 4 below |
 | `allowed_index_prefixes` | `["idx_", "uq_"]` | index names |
 | `allowed_index_suffixes` | `["_idx", "_pkey", "_key"]` | index names, one optional trailing digit tolerated (`users_pkey1`) |
 | `allowed_fk_prefixes` / `allowed_fk_suffixes` | `["fk_"]` / `["_fkey"]` | foreign key constraint names |
@@ -248,11 +251,23 @@ and `pk_constraint`.
    `public` on a connection nobody rolls back. Outside the tests, where the schema is
    `public`, pass `version_table_schema=None`: an explicit `"public"` makes
    `alembic revision --autogenerate` propose `op.drop_table('alembic_version')`. Use `SET LOCAL`, never plain `SET` — plain
-   `SET` outlives the transaction and follows the connection back into the pool.
-4. **Migrations run inside one transaction.** The runner opens `engine.begin()` and hands
-   `alembic.command` that connection, so anything that cannot run in a transaction block —
-   `CREATE INDEX CONCURRENTLY`, `ALTER TYPE … ADD VALUE` on older servers — fails here
-   even though it works in production.
+   `SET` outlives the transaction and follows the connection back into the pool. In
+   `"alembic"` transaction mode the runner sets the `search_path` itself and `env.py` must
+   not; see rule 4.
+4. **By default, migrations run inside one transaction.** The runner opens `engine.begin()`
+   and hands `alembic.command` that connection. Alembic sees a transaction it did not begin
+   and leaves it alone, so `autocommit_block()` fails on `assert self._transaction is not
+   None` and `transaction_per_migration` has no effect. For a history that has to leave the
+   transaction (`CREATE INDEX CONCURRENTLY`, `ALTER TYPE … ADD VALUE` on older servers, a
+   commit between steps), set `migration_transaction_mode = "alembic"` on the test class,
+   or pass `transaction_mode="alembic"` to the runners. The runner then sets `search_path` to
+   the isolated schema for the session, commits, and hands over a connection with no
+   transaction open, so Alembic begins and commits its own as it does in production. In
+   that mode `env.py` must run nothing on the injected connection before
+   `context.configure()`, not even the `CREATE SCHEMA` and `SET LOCAL search_path` of
+   rule 3: SQLAlchemy 2 begins a transaction on the first statement, Alembic takes it for
+   the caller's, and `autocommit_block()` fails on the same `assert`. The connection is
+   invalidated after the run, so the session-level `search_path` never reaches a pool.
 5. **`alembic.ini` is read from the process working directory.** The default fixture is
    `Config("alembic.ini")` and raises `FileNotFoundError` with the absolute path when it is
    missing. Run pytest from the service root, or override `alembic_config`.
@@ -261,7 +276,9 @@ and `pk_constraint`.
    what `test_single_head_revision` is there to catch first.
 7. **The isolated schema is dropped with `CASCADE`.** Everything a migration created
    inside it is gone at the end of the test — and nothing it created outside it is cleaned
-   up at all.
+   up at all. A failed run rolls back in the default transaction mode; in `"alembic"` mode
+   whatever was committed before the failure stays, which is gone with the schema when it
+   is inside it and stays for good when it is not.
 8. **`migration_diff_ignore_tables` only silences removals in the diff test.**
    `is_ignored_diff_item` recognises `remove_table` and `remove_index`, meaning tables in
    the database that your models do not know about. A table your models declare and the
@@ -439,7 +456,7 @@ Fetch a page when the task is the one named beside it.
 | [Home](index.md) | the one-paragraph pitch and the shortest possible example |
 | [Quick start](guide/quickstart.md) | setting the suite up step by step, and what each of the seven tests catches |
 | [Configuration](guide/configuration.md) | every fixture and class attribute, with worked examples and the naming resolution order |
-| [Configuring env.py](guide/env-py.md) | the `connection` / `target_schema` contract, `SET LOCAL`, advisory locks, `include_object` filtering |
+| [Configuring env.py](guide/env-py.md) | the `connection` / `target_schema` contract, `SET LOCAL`, the `env.py` for `"alembic"` transaction mode, advisory locks, `include_object` filtering |
 | [Advanced](guide/advanced.md) | composing mixins by hand, custom checks on the isolated schema, partitioned tables, CI shapes |
 | [API reference](reference/index.md) | an exact signature or docstring — HTML only, see above |
 | [Changelog](changelog.md) | what changed between versions |
