@@ -172,8 +172,9 @@ After the run the connection is closed for good, so the session-level `search_pa
 reach a pool.
 
 In this mode `env.py` must not run anything on the injected connection before
-`context.configure()`. SQLAlchemy 2 begins a transaction on the first statement, Alembic
-takes it for the caller's again, and `autocommit_block()` fails on the same `assert`. That
+`context.configure()`. SQLAlchemy 2 begins a transaction on the first statement and
+Alembic takes it for the caller's again: the runner commits the whole run at the end, as in
+the default mode, and `autocommit_block()` fails on the same `assert`. That
 includes the `CREATE SCHEMA` and `SET LOCAL search_path` from the example above: the schema
 exists and the path is set already.
 

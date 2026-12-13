@@ -139,17 +139,17 @@ base class.
 | Name | Kind | Signature and result |
 |---|---|---|
 | `MigrationTestBase` | class | the base class carrying all seven tests |
-| `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head", transaction_mode="outer") -> None` |
-| `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base", transaction_mode="outer") -> None` |
+| `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head", *, transaction_mode="outer") -> None` |
+| `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base", *, transaction_mode="outer") -> None` |
 | `get_current_revision` | coroutine | `(engine, target_schema="public") -> str | None` — `None` means base |
 | `get_all_revisions` | **sync** | `(alembic_config) -> list[str]`, base → head |
 | `create_isolated_migration_schema` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, one schema, dropped on close |
 | `SchemaValidationError` and four subclasses | exceptions | see [Errors](#errors) |
 
 `engine` is the first positional argument of every runner, and `alembic_config` the
-second. `target_schema`, `revision` and `transaction_mode` are ordinary positional-or-keyword
-arguments; pass them by name. `transaction_mode` is `"outer"` or `"alembic"` (rule 4); any
-other value raises `ValueError` before a connection is opened.
+second. Both `target_schema` and `revision` are ordinary positional-or-keyword arguments;
+pass them by name. `transaction_mode` is keyword-only, `"outer"` or `"alembic"` (rule 4);
+any other value raises `ValueError` before a connection is opened.
 
 ### `alembic_gauntlet.testing`
 
@@ -265,8 +265,10 @@ and `pk_constraint`.
    transaction open, so Alembic begins and commits its own as it does in production. In
    that mode `env.py` must run nothing on the injected connection before
    `context.configure()`, not even the `CREATE SCHEMA` and `SET LOCAL search_path` of
-   rule 3: SQLAlchemy 2 begins a transaction on the first statement, Alembic takes it for
-   the caller's, and `autocommit_block()` fails on the same `assert`. The connection is
+   rule 3: SQLAlchemy 2 begins a transaction on the first statement and Alembic takes it
+   for the caller's. The runner commits it at the end, so a history without
+   `autocommit_block()` still passes, but `autocommit_block()` fails on the same `assert`
+   and `transaction_per_migration` has no effect again. The connection is
    invalidated after the run, so the session-level `search_path` never reaches a pool.
 5. **`alembic.ini` is read from the process working directory.** The default fixture is
    `Config("alembic.ini")` and raises `FileNotFoundError` with the absolute path when it is
