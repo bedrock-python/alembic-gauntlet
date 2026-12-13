@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from alembic_gauntlet.utils.convention import rules_from_metadata
-from alembic_gauntlet.utils.migrations import TransactionMode, run_alembic_upgrade
+from alembic_gauntlet.utils.migrations import _TransactionMode, run_alembic_upgrade
 from alembic_gauntlet.utils.naming import fetch_table_naming_results, validate_naming_results
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ class MigrationNamingMixin:
     ``migration_transaction_mode`` is passed to the upgrade as in ``MigrationConsistencyMixin``.
     """
 
-    migration_transaction_mode: ClassVar[TransactionMode] = "outer"
+    migration_transaction_mode: ClassVar[_TransactionMode] = "outer"
 
     allowed_index_prefixes: ClassVar[object] = _UNSET
     allowed_index_suffixes: ClassVar[object] = _UNSET

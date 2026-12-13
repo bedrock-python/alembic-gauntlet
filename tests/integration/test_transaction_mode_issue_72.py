@@ -104,16 +104,40 @@ async def test__alembic_mode__failed_migration__commits_up_to_failure_and_schema
 
 
 @pytest.mark.integration
-async def test__alembic_mode__pooled_engine__search_path_does_not_leak(migration_db_url: str) -> None:
+@pytest.mark.parametrize("variants", [("concurrent",), ("concurrent", "failing")])
+async def test__alembic_mode__pooled_engine__search_path_does_not_leak(
+    migration_db_url: str, variants: tuple[str, ...]
+) -> None:
     engine = create_async_engine(migration_db_url, pool_size=1, max_overflow=0)
     try:
         async with engine.connect() as conn:
             default_path = await conn.scalar(text("SHOW search_path"))
 
         async for schema in create_isolated_migration_schema(migration_db_url):
-            await run_alembic_upgrade(engine, _config("concurrent"), target_schema=schema, transaction_mode="alembic")
+            try:
+                await run_alembic_upgrade(engine, _config(*variants), target_schema=schema, transaction_mode="alembic")
+            except DBAPIError:
+                assert "failing" in variants
 
         async with engine.connect() as conn:
             assert await conn.scalar(text("SHOW search_path")) == default_path
     finally:
         await engine.dispose()
+
+
+@pytest.mark.integration
+async def test__alembic_mode__env_py_runs_statement_before_configure__migrations_still_applied(
+    migration_db_url: str, migration_engine: AsyncEngine
+) -> None:
+    # Arrange - this env.py runs SET search_path before configure(), so Alembic takes the
+    # transaction for the caller's and never commits it
+    sample_app = Path(__file__).parent / "sample_app"
+    config = Config(str(sample_app / "alembic.ini"))
+    config.set_main_option("script_location", str(sample_app / "alembic"))
+
+    async for schema in create_isolated_migration_schema(migration_db_url):
+        # Act
+        await run_alembic_upgrade(migration_engine, config, target_schema=schema, transaction_mode="alembic")
+
+        # Assert
+        assert await get_current_revision(migration_engine, target_schema=schema) == "b2c3d4e5f6a1"

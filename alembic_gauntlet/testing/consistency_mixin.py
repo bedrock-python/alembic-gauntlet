@@ -18,7 +18,7 @@ from alembic_gauntlet.utils.diff import (
     is_ignored_diff_item,
 )
 from alembic_gauntlet.utils.migrations import (
-    TransactionMode,
+    _TransactionMode,
     get_all_revisions,
     get_current_revision,
     run_alembic_downgrade,
@@ -51,7 +51,7 @@ class MigrationConsistencyMixin:
     """
 
     migration_diff_compare_server_default: ClassVar[bool] = False
-    migration_transaction_mode: ClassVar[TransactionMode] = "outer"
+    migration_transaction_mode: ClassVar[_TransactionMode] = "outer"
 
     async def test_stairway_upgrade_downgrade(
         self,

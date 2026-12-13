@@ -18,7 +18,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from alembic_gauntlet.utils.validation import validate_schema_name
 
-TransactionMode = Literal["outer", "alembic"]
+_TransactionMode = Literal["outer", "alembic"]
 
 
 async def run_alembic_upgrade(
@@ -26,7 +26,8 @@ async def run_alembic_upgrade(
     alembic_config: Config,
     target_schema: str = "public",
     revision: str = "head",
-    transaction_mode: TransactionMode = "outer",
+    *,
+    transaction_mode: _TransactionMode = "outer",
 ) -> None:
     """Run ``alembic upgrade`` programmatically without spawning a subprocess.
 
@@ -47,7 +48,8 @@ async def run_alembic_downgrade(
     alembic_config: Config,
     target_schema: str = "public",
     revision: str = "base",
-    transaction_mode: TransactionMode = "outer",
+    *,
+    transaction_mode: _TransactionMode = "outer",
 ) -> None:
     """Run ``alembic downgrade`` programmatically without spawning a subprocess.
 
@@ -67,9 +69,9 @@ async def _run_command(
     alembic_config: Config,
     target_schema: str,
     revision: str,
-    transaction_mode: TransactionMode,
+    transaction_mode: _TransactionMode,
 ) -> None:
-    if transaction_mode not in get_args(TransactionMode):
+    if transaction_mode not in get_args(_TransactionMode):
         raise ValueError(f"transaction_mode must be 'outer' or 'alembic', got {transaction_mode!r}.")
 
     def _run(sync_conn: Connection) -> None:
@@ -87,6 +89,10 @@ async def _run_command(
         finally:
             alembic_config.attributes.pop("connection", None)
             alembic_config.attributes.pop("target_schema", None)
+        if transaction_mode == "alembic":
+            # Commit what Alembic left open: the read-only queries of a run with nothing to
+            # do, or the whole run when env.py began the transaction before configure().
+            sync_conn.commit()
 
     if transaction_mode == "outer":
         async with engine.begin() as conn:
