@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from typing import Literal, get_args
 
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -16,12 +18,16 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from alembic_gauntlet.utils.validation import validate_schema_name
 
+_TransactionMode = Literal["outer", "alembic"]
+
 
 async def run_alembic_upgrade(
     engine: AsyncEngine,
     alembic_config: Config,
     target_schema: str = "public",
     revision: str = "head",
+    *,
+    transaction_mode: _TransactionMode = "outer",
 ) -> None:
     """Run ``alembic upgrade`` programmatically without spawning a subprocess.
 
@@ -30,20 +36,11 @@ async def run_alembic_upgrade(
         alembic_config: Alembic config object (typically from ``alembic.ini``).
         target_schema: PostgreSQL schema to run migrations in. Defaults to ``"public"``.
         revision: Target revision identifier. Defaults to ``"head"``.
+        transaction_mode: ``"outer"`` runs the migrations inside one transaction the runner
+            opens. ``"alembic"`` hands ``env.py`` a connection outside any transaction, so
+            Alembic begins and commits its own and ``autocommit_block()`` works.
     """
-
-    def _upgrade(sync_conn: Connection) -> None:
-        validate_schema_name(target_schema, sync_conn)
-        alembic_config.attributes["target_schema"] = target_schema
-        alembic_config.attributes["connection"] = sync_conn
-        try:
-            command.upgrade(alembic_config, revision)
-        finally:
-            alembic_config.attributes.pop("connection", None)
-            alembic_config.attributes.pop("target_schema", None)
-
-    async with engine.begin() as conn:
-        await conn.run_sync(_upgrade)
+    await _run_command(command.upgrade, engine, alembic_config, target_schema, revision, transaction_mode)
 
 
 async def run_alembic_downgrade(
@@ -51,6 +48,8 @@ async def run_alembic_downgrade(
     alembic_config: Config,
     target_schema: str = "public",
     revision: str = "base",
+    *,
+    transaction_mode: _TransactionMode = "outer",
 ) -> None:
     """Run ``alembic downgrade`` programmatically without spawning a subprocess.
 
@@ -59,20 +58,53 @@ async def run_alembic_downgrade(
         alembic_config: Alembic config object.
         target_schema: PostgreSQL schema to run migrations in. Defaults to ``"public"``.
         revision: Target revision identifier. Defaults to ``"base"``.
+        transaction_mode: ``"outer"`` or ``"alembic"``; see :func:`run_alembic_upgrade`.
     """
+    await _run_command(command.downgrade, engine, alembic_config, target_schema, revision, transaction_mode)
 
-    def _downgrade(sync_conn: Connection) -> None:
+
+async def _run_command(
+    alembic_command: Callable[[Config, str], None],
+    engine: AsyncEngine,
+    alembic_config: Config,
+    target_schema: str,
+    revision: str,
+    transaction_mode: _TransactionMode,
+) -> None:
+    if transaction_mode not in get_args(_TransactionMode):
+        raise ValueError(f"transaction_mode must be 'outer' or 'alembic', got {transaction_mode!r}.")
+
+    def _run(sync_conn: Connection) -> None:
         validate_schema_name(target_schema, sync_conn)
+        if transaction_mode == "alembic":
+            # Session level, so the path outlives the commits Alembic makes. The commit
+            # ends the transaction the queries above began.
+            quoted = sync_conn.dialect.identifier_preparer.quote_schema(target_schema)
+            sync_conn.execute(text("SELECT set_config('search_path', :s, false)"), {"s": quoted})
+            sync_conn.commit()
         alembic_config.attributes["target_schema"] = target_schema
         alembic_config.attributes["connection"] = sync_conn
         try:
-            command.downgrade(alembic_config, revision)
+            alembic_command(alembic_config, revision)
         finally:
             alembic_config.attributes.pop("connection", None)
             alembic_config.attributes.pop("target_schema", None)
+        if transaction_mode == "alembic":
+            # Commit what Alembic left open: the read-only queries of a run with nothing to
+            # do, or the whole run when env.py began the transaction before configure().
+            sync_conn.commit()
 
-    async with engine.begin() as conn:
-        await conn.run_sync(_downgrade)
+    if transaction_mode == "outer":
+        async with engine.begin() as conn:
+            await conn.run_sync(_run)
+        return
+
+    async with engine.connect() as conn:
+        try:
+            await conn.run_sync(_run)
+        finally:
+            # The session-level search_path must not reach a pool with this connection.
+            await conn.invalidate()
 
 
 async def get_current_revision(

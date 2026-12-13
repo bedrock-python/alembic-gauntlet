@@ -34,6 +34,11 @@ class MigrationTestBase(
           partition tables).
         - ``migration_diff_compare_server_default: bool`` — also compare server defaults
           in the schema diff. Off by default; see ``MigrationConsistencyMixin``.
+        - ``migration_transaction_mode: "outer" | "alembic"``: ``"outer"`` (the default)
+          runs every upgrade and downgrade inside one transaction the runner opens.
+          ``"alembic"`` lets Alembic begin and commit its own, for migrations that use
+          ``autocommit_block()`` or ``transaction_per_migration``; ``env.py`` must then
+          run nothing on the injected connection before ``context.configure()``.
         - ``allowed_index_prefixes``, ``allowed_index_suffixes``, ``allowed_fk_prefixes``,
           ``allowed_fk_suffixes``, ``allowed_check_prefixes``, ``allowed_check_suffixes``,
           ``allowed_uq_prefixes``, ``allowed_uq_suffixes``, ``allowed_pk_prefixes``,
