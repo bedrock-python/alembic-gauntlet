@@ -1,9 +1,9 @@
 """Integration tests: extra schemas on the migration search_path.
 
 The history in ``sample_app_extension`` runs ``CREATE EXTENSION IF NOT EXISTS pg_trgm`` and
-builds a ``gin_trgm_ops`` index. With pg_trgm already installed in ``public``, as it is after
-an application migrated ``public``, the operator class is visible only with ``public`` on the
-path.
+builds a ``gin_trgm_ops`` index, then does the same with citext and a ``citext`` column. With
+both extensions already installed in ``public``, as they are after an application migrated
+``public``, their objects are visible only with ``public`` on the path.
 """
 
 from __future__ import annotations
@@ -31,9 +31,10 @@ def _config() -> Config:
 
 
 @pytest.fixture
-async def pg_trgm_in_public(migration_engine: AsyncEngine) -> None:
+async def extensions_in_public(migration_engine: AsyncEngine) -> None:
     async with migration_engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public"))
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS citext SCHEMA public"))
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ async def schema(migration_db_url: str) -> AsyncGenerator[str, None]:
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("pg_trgm_in_public")
+@pytest.mark.usefixtures("extensions_in_public")
 @pytest.mark.parametrize("mode", ["outer", "alembic"])
 async def test__extension_in_public__default_search_path__operator_class_not_found(
     migration_engine: AsyncEngine, schema: str, mode: Literal["outer", "alembic"]
@@ -53,7 +54,7 @@ async def test__extension_in_public__default_search_path__operator_class_not_fou
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("pg_trgm_in_public")
+@pytest.mark.usefixtures("extensions_in_public")
 @pytest.mark.parametrize("mode", ["outer", "alembic"])
 async def test__extension_in_public__public_on_search_path__upgrade_succeeds(
     migration_engine: AsyncEngine, schema: str, mode: Literal["outer", "alembic"]
@@ -71,7 +72,10 @@ async def test__extension_in_public__public_on_search_path__upgrade_succeeds(
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("pg_trgm_in_public")
+@pytest.mark.usefixtures("extensions_in_public")
+# Off the drift test's path, the citext column reflects as an unknown "public.citext": a
+# warning, and its type is never compared.
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")
 class TestExtensionInPublic(MigrationTestBase):
     """All seven tests pass with ``public`` after the isolated schema."""
 
