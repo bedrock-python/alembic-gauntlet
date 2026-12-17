@@ -1,7 +1,7 @@
-"""Merge c1, c2 and create t_m2.
+"""Merge c1, c2, e and create t_m2.
 
 Revision ID: m2
-Revises: c1, c2
+Revises: c1, c2, e
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "m2"
-down_revision: tuple[str, ...] = ("c1", "c2")
+down_revision: tuple[str, ...] = ("c1", "c2", "e")
 branch_labels: str | None = None
 depends_on: str | None = None
 

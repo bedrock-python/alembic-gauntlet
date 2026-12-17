@@ -144,9 +144,10 @@ def _downgrade_target(script: ScriptDirectory, revision: str) -> str:
     # The target that unapplies this revision alone. The parent's id would also unapply every
     # other applied descendant of the parent, a sibling branch among them. "<rev>@-1" steps
     # back along the revision's own branch; for a merge it is ambiguous, and "<rev>@<parent>"
-    # unapplies the merge alone, leaving all of its parents applied.
+    # unapplies the merge alone, leaving all of its parents applied. Alembic before 1.12.1
+    # keeps a merge's down_revision as the list the script wrote.
     down_revision = script.get_revision(revision).down_revision
-    if isinstance(down_revision, tuple):
+    if isinstance(down_revision, (tuple, list)):
         return f"{revision}@{down_revision[0]}"
     return f"{revision}@-1"
 

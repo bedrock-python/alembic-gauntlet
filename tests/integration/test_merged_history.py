@@ -2,8 +2,9 @@
 
 ``sample_app_merged/alembic/versions/merge`` has one branchpoint and one merge: ``a``, then
 ``b1`` and ``b2`` off it, then ``m`` merging both. ``branches`` has a branchpoint with three
-branches, one of them two revisions long, merged by ``m1``, then a second branchpoint and
-merge (``c1``, ``c2``, ``m2``) and a plain revision ``d`` on top. Every revision creates the
+branches, one of them two revisions long, merged by ``m1``; ``e`` branches off ``m1``'s first
+parent ``b1x`` and stays applied while the stairway downgrades ``m1``. Then a second
+branchpoint (``c1``, ``c2``), ``m2`` merging them with ``e``, and a plain revision ``d``. Every revision creates the
 table ``t_<revision>``, the merges included, so the schema at head matches the metadata.
 """
 
@@ -64,7 +65,7 @@ class TestThreeBranchesTwoMerges(MigrationTestBase):
 
     @pytest.fixture
     def orm_metadata(self) -> MetaData:
-        return _metadata("a", "b1", "b1x", "b2", "b3", "m1", "c1", "c2", "m2", "d")
+        return _metadata("a", "b1", "b1x", "b2", "b3", "m1", "c1", "c2", "e", "m2", "d")
 
 
 @pytest.mark.integration
