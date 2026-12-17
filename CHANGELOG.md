@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.4.0...alembic-gauntlet-v0.5.0) (2026-12-17)
+
+
+### Features
+
+* extra schemas on the migration search_path ([#77](https://github.com/bedrock-python/alembic-gauntlet/issues/77)) ([7fd7016](https://github.com/bedrock-python/alembic-gauntlet/commit/7fd7016171a738287e74ad355950e781349b2bc7))
+
+
+### Bug Fixes
+
+* step along the revision graph in the stairway and full downgrade ([#76](https://github.com/bedrock-python/alembic-gauntlet/issues/76)) ([b3147b4](https://github.com/bedrock-python/alembic-gauntlet/commit/b3147b434debfde57613ecb9e075fcc94213bbe1))
+
 ## [0.4.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.3.1...alembic-gauntlet-v0.4.0) (2026-12-13)
 
 
