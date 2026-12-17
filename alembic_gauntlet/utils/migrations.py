@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from typing import Literal, get_args
 
 from alembic import command
@@ -28,6 +28,7 @@ async def run_alembic_upgrade(
     revision: str = "head",
     *,
     transaction_mode: _TransactionMode = "outer",
+    search_path_extra: Sequence[str] = (),
 ) -> None:
     """Run ``alembic upgrade`` programmatically without spawning a subprocess.
 
@@ -39,8 +40,14 @@ async def run_alembic_upgrade(
         transaction_mode: ``"outer"`` runs the migrations inside one transaction the runner
             opens. ``"alembic"`` hands ``env.py`` a connection outside any transaction, so
             Alembic begins and commits its own and ``autocommit_block()`` works.
+        search_path_extra: Schemas to put on the ``search_path`` after ``target_schema``, such as
+            ``("public",)`` when an extension's types or operator classes live there. In
+            ``"alembic"`` mode the runner sets the path; in ``"outer"`` mode ``env.py`` reads
+            them from ``alembic_config.attributes["search_path_extra"]``.
     """
-    await _run_command(command.upgrade, engine, alembic_config, target_schema, revision, transaction_mode)
+    await _run_command(
+        command.upgrade, engine, alembic_config, target_schema, revision, transaction_mode, search_path_extra
+    )
 
 
 async def run_alembic_downgrade(
@@ -50,6 +57,7 @@ async def run_alembic_downgrade(
     revision: str = "base",
     *,
     transaction_mode: _TransactionMode = "outer",
+    search_path_extra: Sequence[str] = (),
 ) -> None:
     """Run ``alembic downgrade`` programmatically without spawning a subprocess.
 
@@ -59,8 +67,12 @@ async def run_alembic_downgrade(
         target_schema: PostgreSQL schema to run migrations in. Defaults to ``"public"``.
         revision: Target revision identifier. Defaults to ``"base"``.
         transaction_mode: ``"outer"`` or ``"alembic"``; see :func:`run_alembic_upgrade`.
+        search_path_extra: Schemas to put on the ``search_path`` after ``target_schema``; see
+            :func:`run_alembic_upgrade`.
     """
-    await _run_command(command.downgrade, engine, alembic_config, target_schema, revision, transaction_mode)
+    await _run_command(
+        command.downgrade, engine, alembic_config, target_schema, revision, transaction_mode, search_path_extra
+    )
 
 
 async def _run_command(
@@ -70,24 +82,30 @@ async def _run_command(
     target_schema: str,
     revision: str,
     transaction_mode: _TransactionMode,
+    search_path_extra: Sequence[str],
 ) -> None:
     if transaction_mode not in get_args(_TransactionMode):
         raise ValueError(f"transaction_mode must be 'outer' or 'alembic', got {transaction_mode!r}.")
+    extra = _search_path_extra(search_path_extra)
 
     def _run(sync_conn: Connection) -> None:
         validate_schema_name(target_schema, sync_conn)
+        for schema in extra:
+            validate_schema_name(schema, sync_conn)
         if transaction_mode == "alembic":
             # Session level, so the path outlives the commits Alembic makes. The commit
             # ends the transaction the queries above began.
-            quoted = sync_conn.dialect.identifier_preparer.quote_schema(target_schema)
-            sync_conn.execute(text("SELECT set_config('search_path', :s, false)"), {"s": quoted})
+            search_path = _format_search_path(target_schema, extra)
+            sync_conn.execute(text("SELECT set_config('search_path', :s, false)"), {"s": search_path})
             sync_conn.commit()
         alembic_config.attributes["target_schema"] = target_schema
+        alembic_config.attributes["search_path_extra"] = extra
         alembic_config.attributes["connection"] = sync_conn
         try:
             alembic_command(alembic_config, revision)
         finally:
             alembic_config.attributes.pop("connection", None)
+            alembic_config.attributes.pop("search_path_extra", None)
             alembic_config.attributes.pop("target_schema", None)
         if transaction_mode == "alembic":
             # Commit what Alembic left open: the read-only queries of a run with nothing to
@@ -105,6 +123,16 @@ async def _run_command(
         finally:
             # The session-level search_path must not reach a pool with this connection.
             await conn.invalidate()
+
+
+def _search_path_extra(search_path_extra: Sequence[str]) -> tuple[str, ...]:
+    if isinstance(search_path_extra, str):
+        raise TypeError(f"search_path_extra must be a sequence of schema names, got the string {search_path_extra!r}.")
+    return tuple(search_path_extra)
+
+
+def _format_search_path(target_schema: str, search_path_extra: Sequence[str]) -> str:
+    return ", ".join('"' + schema.replace('"', '""') + '"' for schema in (target_schema, *search_path_extra))
 
 
 async def get_current_revision(

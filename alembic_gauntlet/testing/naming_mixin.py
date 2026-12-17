@@ -30,10 +30,12 @@ class MigrationNamingMixin:
     Layer 3 wins only when the attribute is explicitly overridden on the class,
     not inherited from ``MigrationNamingMixin`` itself.
 
-    ``migration_transaction_mode`` is passed to the upgrade as in ``MigrationConsistencyMixin``.
+    ``migration_transaction_mode`` and ``migration_search_path_extra`` are passed to the upgrade as in
+    ``MigrationConsistencyMixin``.
     """
 
     migration_transaction_mode: ClassVar[_TransactionMode] = "outer"
+    migration_search_path_extra: ClassVar[tuple[str, ...]] = ()
 
     allowed_index_prefixes: ClassVar[object] = _UNSET
     allowed_index_suffixes: ClassVar[object] = _UNSET
@@ -122,6 +124,7 @@ class MigrationNamingMixin:
             alembic_config,
             target_schema=isolated_migration_schema,
             transaction_mode=self.migration_transaction_mode,
+            search_path_extra=self.migration_search_path_extra,
         )
 
         async with migration_engine.connect() as conn:

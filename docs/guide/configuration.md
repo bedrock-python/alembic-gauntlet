@@ -177,6 +177,39 @@ before `context.configure()`; see
 Any other value raises `ValueError`. The runners take the same choice as
 `transaction_mode=` when you call them yourself.
 
+### migration_search_path_extra
+
+**Purpose**: Put more schemas on the `search_path` after the isolated schema, for objects
+the migrations use but do not create there, such as an extension's types and operator
+classes.
+
+```python
+from typing import ClassVar
+
+
+class TestMyMigrations(MigrationTestBase):
+    migration_search_path_extra: ClassVar[tuple[str, ...]] = ("public",)
+```
+
+**Default**: `()`: the `search_path` holds the isolated schema alone. A table missing from
+it cannot resolve to a copy in another schema, so a migration that depends on it fails
+where it should.
+
+**`("public",)`**: an extension lives in one schema per database, usually `public`, and the
+isolated schema cannot get its own copy. Without `public` on the path, a revision that runs
+`CREATE EXTENSION IF NOT EXISTS pg_trgm` and then builds a `gin_trgm_ops` index fails with
+`operator class "gin_trgm_ops" does not exist` when the extension is already installed,
+and a `vector` column with `type "vector" does not exist`. The cost: when `public` holds
+the application's tables too, a name missing from the isolated schema now resolves to
+`public`'s copy, and a bug can fail with a less direct error, or not at all.
+
+The schemas are quoted and validated like the isolated schema. In `"alembic"` mode the
+runner sets the path itself; in the default mode `env.py` builds it from
+`config.attributes["search_path_extra"]`, see
+[Extensions and other schemas](env-py.md#extensions-and-other-schemas). The drift test uses
+the same path. The runners take the same schemas as `search_path_extra=` when you call
+them yourself.
+
 ### allowed_index_prefixes
 
 **Purpose**: Allowed prefixes for index names.

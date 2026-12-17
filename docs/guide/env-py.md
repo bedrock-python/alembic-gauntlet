@@ -13,8 +13,9 @@ Before calling `alembic upgrade` / `alembic downgrade`, the library sets:
 |-----|------|-------------|
 | `config.attributes["connection"]` | `sqlalchemy.engine.Connection` | Ready-to-use sync connection. If present, skip engine creation and use this directly. |
 | `config.attributes["target_schema"]` | `str` | Schema to migrate into (e.g. `test_mig_a1b2c3d4`). Fall back to `MIGRATION_SCHEMA` env var or `"public"`. |
+| `config.attributes["search_path_extra"]` | `tuple[str, ...]` | Schemas to put on the `search_path` after `target_schema`, from `migration_search_path_extra`. Empty by default; see [Extensions and other schemas](#extensions-and-other-schemas). |
 
-Both are cleaned up automatically after each test run.
+All three are cleaned up automatically after each test run.
 
 ## Minimal env.py
 
@@ -32,6 +33,8 @@ config = context.config
 target_schema = config.attributes.get("target_schema") or os.getenv("MIGRATION_SCHEMA", "public")
 # Alembic spells the default schema None; see "The version table in public" below
 version_table_schema = None if target_schema == "public" else target_schema
+# Schemas after target_schema on the search_path; see "Extensions and other schemas" below
+search_path_extra = config.attributes.get("search_path_extra", ())
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -61,7 +64,8 @@ def do_run_migrations(connection: Connection) -> None:
         # SET LOCAL — scoped to the current transaction only.
         # Never use plain SET here: it would persist on the connection after
         # it is returned to the pool and corrupt search_path for other callers.
-        connection.execute(text(f'SET LOCAL search_path TO "{target_schema}"'))
+        search_path = ", ".join(f'"{schema}"' for schema in (target_schema, *search_path_extra))
+        connection.execute(text(f"SET LOCAL search_path TO {search_path}"))
 
     context.configure(
         connection=connection,
@@ -142,6 +146,34 @@ it creates an isolated `test_mig_*` schema for each test.
 For the `public` schema you can skip both steps — PostgreSQL's default
 `search_path` already includes `public`.
 
+## Extensions and other schemas
+
+The isolated schema is the only one on the `search_path` by default. An extension, though,
+lives in one schema per database, usually `public`, and the isolated schema cannot get a
+copy of its own: once `pg_trgm` or `vector` is installed in `public`, a migration in the
+isolated schema cannot see its operator classes and types. A revision that runs
+`CREATE EXTENSION IF NOT EXISTS pg_trgm` and then builds a `gin_trgm_ops` index fails with
+`operator class "gin_trgm_ops" does not exist`, and a `vector` column with
+`type "vector" does not exist`. In CI that is the usual state, because the database is
+often migrated in `public` before the tests run.
+
+Put `public` on the path after the isolated schema:
+
+```python
+class TestMigrations(MigrationTestBase):
+    migration_search_path_extra = ("public",)
+```
+
+The runner passes the schemas to `env.py` as `config.attributes["search_path_extra"]`,
+and the `env.py` above builds `SET LOCAL search_path TO "test_mig_a1b2c3d4", "public"` from
+both. In `"alembic"` transaction mode the runner sets that path itself. The drift test
+compares the schema with the same path.
+
+The default stays strict on purpose. With `public` on the path, a table missing from the
+isolated schema resolves to `public`'s copy when `public` holds the application's tables
+too, so a migration that depends on a table an earlier one forgot to create can fail with a
+less direct error, or pass. Add only the schemas the extensions need.
+
 ## Migrations that leave the transaction
 
 By default the runner opens one transaction and hands `env.py` a connection inside it.
@@ -165,7 +197,8 @@ class TestMigrations(MigrationTestBase):
     migration_transaction_mode = "alembic"
 ```
 
-The runner then sets `search_path` to the isolated schema for the whole session, commits,
+The runner then sets `search_path` to the isolated schema, followed by any
+`migration_search_path_extra` schemas, for the whole session, commits,
 and hands `env.py` a connection with no transaction open. Alembic begins and commits its
 own transactions, as it does in production, and `transaction_per_migration` works too.
 After the run the connection is closed for good, so the session-level `search_path` cannot
@@ -219,7 +252,8 @@ def do_run_migrations(connection: Connection) -> None:
     if target_schema != "public":
         from sqlalchemy import text
         connection.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{target_schema}"'))
-        connection.execute(text(f'SET LOCAL search_path TO "{target_schema}"'))
+        search_path = ", ".join(f'"{schema}"' for schema in (target_schema, *search_path_extra))
+        connection.execute(text(f"SET LOCAL search_path TO {search_path}"))
 
     context.configure(
         connection=connection,

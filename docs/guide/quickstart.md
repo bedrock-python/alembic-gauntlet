@@ -333,6 +333,14 @@ A migration uses `op.get_context().autocommit_block()`, for example for
 nothing on the injected connection before `context.configure()`; see
 [Migrations that leave the transaction](env-py.md#migrations-that-leave-the-transaction).
 
+### Test fails: operator class or type does not exist
+
+A migration uses an extension installed in `public`, such as `gin_trgm_ops` from `pg_trgm`
+or the `vector` type, and the tests put only the isolated schema on the `search_path`. Set
+`migration_search_path_extra = ("public",)` on the test class and build the path in
+`env.py` from `config.attributes["search_path_extra"]`; see
+[Extensions and other schemas](env-py.md#extensions-and-other-schemas).
+
 ### Connection errors
 
 Verify database URL and credentials:

@@ -19,6 +19,7 @@ from alembic_gauntlet.utils.diff import (
 )
 from alembic_gauntlet.utils.migrations import (
     _downgrade_target,
+    _format_search_path,
     _get_current_heads,
     _TransactionMode,
     get_all_revisions,
@@ -49,10 +50,16 @@ class MigrationConsistencyMixin:
           ``transaction_mode``. ``"outer"`` (the default) runs each upgrade and downgrade
           inside one transaction; ``"alembic"`` lets Alembic own the transactions, which
           ``autocommit_block()`` needs.
+        - ``migration_search_path_extra: tuple[str, ...]``: schemas put on the ``search_path``
+          after the isolated schema, passed to the runners as ``search_path_extra`` and used by
+          the drift check. Empty by default, so a table missing from the isolated schema cannot
+          resolve to a copy elsewhere; ``("public",)`` makes extensions installed in ``public``
+          visible.
     """
 
     migration_diff_compare_server_default: ClassVar[bool] = False
     migration_transaction_mode: ClassVar[_TransactionMode] = "outer"
+    migration_search_path_extra: ClassVar[tuple[str, ...]] = ()
 
     async def test_stairway_upgrade_downgrade(
         self,
@@ -84,6 +91,7 @@ class MigrationConsistencyMixin:
                 target_schema=isolated_migration_schema,
                 revision=revision,
                 transaction_mode=mode,
+                search_path_extra=self.migration_search_path_extra,
             )
             heads = await _get_current_heads(migration_engine, isolated_migration_schema)
             assert revision in heads, f"After upgrade to {revision!r}, got heads {sorted(heads)!r}."
@@ -95,6 +103,7 @@ class MigrationConsistencyMixin:
                 target_schema=isolated_migration_schema,
                 revision=target,
                 transaction_mode=mode,
+                search_path_extra=self.migration_search_path_extra,
             )
             heads_after = await _get_current_heads(migration_engine, isolated_migration_schema)
             assert revision not in heads_after, (
@@ -107,6 +116,7 @@ class MigrationConsistencyMixin:
                 target_schema=isolated_migration_schema,
                 revision=revision,
                 transaction_mode=mode,
+                search_path_extra=self.migration_search_path_extra,
             )
             heads_again = await _get_current_heads(migration_engine, isolated_migration_schema)
             assert heads_again == heads, (
@@ -126,14 +136,17 @@ class MigrationConsistencyMixin:
             alembic_config,
             target_schema=isolated_migration_schema,
             transaction_mode=self.migration_transaction_mode,
+            search_path_extra=self.migration_search_path_extra,
         )
 
         ignore_tables = DEFAULT_IGNORE_TABLES | frozenset(getattr(self, "migration_diff_ignore_tables", ()))
 
         def _run_check(sync_conn: Connection) -> MigrationDiff:
             validate_schema_name(isolated_migration_schema, sync_conn)
-            quoted = sync_conn.dialect.identifier_preparer.quote_schema(isolated_migration_schema)
-            sync_conn.execute(text("SELECT set_config('search_path', :s, true)"), {"s": quoted})
+            for schema in self.migration_search_path_extra:
+                validate_schema_name(schema, sync_conn)
+            search_path = _format_search_path(isolated_migration_schema, self.migration_search_path_extra)
+            sync_conn.execute(text("SELECT set_config('search_path', :s, true)"), {"s": search_path})
             ctx = MigrationContext.configure(
                 sync_conn,
                 opts={
@@ -170,6 +183,7 @@ class MigrationConsistencyMixin:
             alembic_config,
             target_schema=isolated_migration_schema,
             transaction_mode=self.migration_transaction_mode,
+            search_path_extra=self.migration_search_path_extra,
         )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
@@ -197,6 +211,7 @@ class MigrationConsistencyMixin:
             alembic_config,
             target_schema=isolated_migration_schema,
             transaction_mode=self.migration_transaction_mode,
+            search_path_extra=self.migration_search_path_extra,
         )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
@@ -229,6 +244,7 @@ class MigrationConsistencyMixin:
             target_schema=isolated_migration_schema,
             revision="head",
             transaction_mode=mode,
+            search_path_extra=self.migration_search_path_extra,
         )
 
         revisions = get_all_revisions(alembic_config)
@@ -246,6 +262,7 @@ class MigrationConsistencyMixin:
                 target_schema=isolated_migration_schema,
                 revision=_downgrade_target(script, revision),
                 transaction_mode=mode,
+                search_path_extra=self.migration_search_path_extra,
             )
 
         final = await _get_current_heads(migration_engine, isolated_migration_schema)
