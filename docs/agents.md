@@ -176,12 +176,12 @@ any other value raises `ValueError` before a connection is opened.
 
 | Test | Requests | Asserts |
 |---|---|---|
-| `test_stairway_upgrade_downgrade` | config, engine, schema | for each revision base → head, the head included: upgrade to it, current revision matches, downgrade one step, current revision matches the step below, upgrade back, current revision matches again |
+| `test_stairway_upgrade_downgrade` | config, engine, schema | for each revision base → head, the head included: upgrade to it, it is a current head, downgrade that revision alone (rule 6), it is no longer a head, upgrade back, the heads are the same as before the downgrade |
 | `test_migrations_up_to_date` | config, engine, schema, `orm_metadata` | after a full upgrade, `compare_metadata()` against your metadata is empty once ignored tables are filtered out; server defaults take part only when `migration_diff_compare_server_default` is on |
 | `test_check_constraints_match` | config, engine, schema, `orm_metadata` | after a full upgrade, every named CHECK constraint in your metadata exists under the name the DDL would give it, and a table whose model names all of its check constraints has no others |
 | `test_enum_values_match` | config, engine, schema, `orm_metadata` | after a full upgrade, every native, named `Enum` column's values equal the database type's labels, in order |
 | `test_single_head_revision` | config | `ScriptDirectory.get_revisions("heads")` has exactly one entry |
-| `test_downgrade_all_the_way` | config, engine, schema | upgrade to head, then step down through every revision to base; the final current revision is `None` |
+| `test_downgrade_all_the_way` | config, engine, schema | upgrade to head, then downgrade every revision alone, head → base, each one a current head when its turn comes; no heads are left at the end |
 | `test_naming_conventions` | config, engine, schema, `orm_metadata` | after a full upgrade, every index, foreign key, check, unique and primary key name in the schema matches the resolved rules |
 
 The stairway and downgrade tests call `pytest.skip("No migrations found.")` when the
@@ -273,9 +273,12 @@ and `pk_constraint`.
 5. **`alembic.ini` is read from the process working directory.** The default fixture is
    `Config("alembic.ini")` and raises `FileNotFoundError` with the absolute path when it is
    missing. Run pytest from the service root, or override `alembic_config`.
-6. **The stairway test assumes a linear history.** It steps to `revisions[i - 1]` in
-   `walk_revisions()` order; a branched history makes those steps meaningless, which is
-   what `test_single_head_revision` is there to catch first.
+6. **The stairway and the full downgrade follow the revision graph.** They take the
+   revisions in `walk_revisions()` order and downgrade each one along its own parents:
+   `<rev>@-1` for a plain revision, `<rev>@<first parent>` for a merge, which leaves all of
+   its parents applied. A revision beside an applied sibling branch leaves that branch
+   alone. The checks compare the set of current heads, so a merged history with a single
+   head passes like a linear one. Unmerged heads are `test_single_head_revision`'s job.
 7. **The isolated schema is dropped with `CASCADE`.** Everything a migration created
    inside it is gone at the end of the test — and nothing it created outside it is cleaned
    up at all. A failed run rolls back in the default transaction mode; in `"alembic"` mode

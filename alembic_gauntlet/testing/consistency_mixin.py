@@ -18,9 +18,10 @@ from alembic_gauntlet.utils.diff import (
     is_ignored_diff_item,
 )
 from alembic_gauntlet.utils.migrations import (
+    _downgrade_target,
+    _get_current_heads,
     _TransactionMode,
     get_all_revisions,
-    get_current_revision,
     run_alembic_downgrade,
     run_alembic_upgrade,
 )
@@ -62,19 +63,21 @@ class MigrationConsistencyMixin:
         """Verify every migration can be applied and rolled back individually (stairway test).
 
         For each revision in chronological order, the head included:
-        1. Upgrade to this revision.
-        2. Assert current revision matches.
-        3. Downgrade to the previous revision (or base).
-        4. Assert the downgrade succeeded.
-        5. Upgrade back and assert the revision again. A downgrade that leaves behind
-           a table or column its upgrade creates fails here, on the second ``upgrade()``.
+        1. Upgrade to this revision and assert it is a current head.
+        2. Downgrade this revision alone, along its own parents: a merge goes back to all
+           of its parents, a revision beside an applied sibling branch leaves that branch.
+        3. Assert the revision is no longer a current head.
+        4. Upgrade back and assert the heads are what they were before the downgrade. A
+           downgrade that leaves behind a table or column its upgrade creates fails here,
+           on the second ``upgrade()``.
         """
         revisions = get_all_revisions(alembic_config)
         if not revisions:
             pytest.skip("No migrations found.")
+        script = ScriptDirectory.from_config(alembic_config)
         mode = self.migration_transaction_mode
 
-        for i, revision in enumerate(revisions):
+        for revision in revisions:
             await run_alembic_upgrade(
                 migration_engine,
                 alembic_config,
@@ -82,10 +85,10 @@ class MigrationConsistencyMixin:
                 revision=revision,
                 transaction_mode=mode,
             )
-            current = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
-            assert current == revision, f"After upgrade to {revision!r}, got {current!r}."
+            heads = await _get_current_heads(migration_engine, isolated_migration_schema)
+            assert revision in heads, f"After upgrade to {revision!r}, got heads {sorted(heads)!r}."
 
-            target = revisions[i - 1] if i > 0 else "base"
+            target = _downgrade_target(script, revision)
             await run_alembic_downgrade(
                 migration_engine,
                 alembic_config,
@@ -93,10 +96,9 @@ class MigrationConsistencyMixin:
                 revision=target,
                 transaction_mode=mode,
             )
-            expected = target if target != "base" else None
-            current_after = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
-            assert current_after == expected, (
-                f"After downgrade from {revision!r} to {target!r}, expected {expected!r}, got {current_after!r}."
+            heads_after = await _get_current_heads(migration_engine, isolated_migration_schema)
+            assert revision not in heads_after, (
+                f"After downgrade from {revision!r} to {target!r}, it is still a head: {sorted(heads_after)!r}."
             )
 
             await run_alembic_upgrade(
@@ -106,8 +108,10 @@ class MigrationConsistencyMixin:
                 revision=revision,
                 transaction_mode=mode,
             )
-            current_again = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
-            assert current_again == revision, f"After upgrading back to {revision!r}, got {current_again!r}."
+            heads_again = await _get_current_heads(migration_engine, isolated_migration_schema)
+            assert heads_again == heads, (
+                f"After upgrading back to {revision!r}, expected heads {sorted(heads)!r}, got {sorted(heads_again)!r}."
+            )
 
     async def test_migrations_up_to_date(
         self,
@@ -230,19 +234,19 @@ class MigrationConsistencyMixin:
         revisions = get_all_revisions(alembic_config)
         if not revisions:
             pytest.skip("No migrations found.")
+        script = ScriptDirectory.from_config(alembic_config)
 
-        for i, revision in reversed(list(enumerate(revisions))):
-            current = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
-            assert current == revision, f"Expected revision {revision!r}, got {current!r}."
+        for revision in reversed(revisions):
+            heads = await _get_current_heads(migration_engine, isolated_migration_schema)
+            assert revision in heads, f"Expected {revision!r} among the current heads, got {sorted(heads)!r}."
 
-            target = revisions[i - 1] if i > 0 else "base"
             await run_alembic_downgrade(
                 migration_engine,
                 alembic_config,
                 target_schema=isolated_migration_schema,
-                revision=target,
+                revision=_downgrade_target(script, revision),
                 transaction_mode=mode,
             )
 
-        final = await get_current_revision(migration_engine, target_schema=isolated_migration_schema)
-        assert final is None, f"After full downgrade expected None (base), got {final!r}."
+        final = await _get_current_heads(migration_engine, isolated_migration_schema)
+        assert not final, f"After full downgrade expected base, got heads {sorted(final)!r}."

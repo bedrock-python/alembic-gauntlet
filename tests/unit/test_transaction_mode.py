@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -36,23 +37,26 @@ async def test__runner__unknown_transaction_mode__raises_before_connecting(
 async def test__stairway__alembic_mode__passes_mode_to_every_run(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange
     modes: list[str] = []
-    current: list[str | None] = [None]
+    heads: set[str] = set()
 
     async def fake_upgrade(*args: Any, revision: str, transaction_mode: str, **kwargs: Any) -> None:
         modes.append(transaction_mode)
-        current[0] = revision
+        heads.clear()
+        heads.add(revision)
 
     async def fake_downgrade(*args: Any, revision: str, transaction_mode: str, **kwargs: Any) -> None:
         modes.append(transaction_mode)
-        current[0] = None if revision == "base" else revision
+        heads.clear()
 
-    async def fake_current(*args: Any, **kwargs: Any) -> str | None:
-        return current[0]
+    async def fake_heads(*args: Any, **kwargs: Any) -> set[str]:
+        return set(heads)
 
     monkeypatch.setattr(consistency_mixin, "get_all_revisions", lambda _config: ["0001", "0002"])
+    monkeypatch.setattr(consistency_mixin, "ScriptDirectory", SimpleNamespace(from_config=lambda _config: None))
+    monkeypatch.setattr(consistency_mixin, "_downgrade_target", lambda _script, revision: f"{revision}@-1")
     monkeypatch.setattr(consistency_mixin, "run_alembic_upgrade", fake_upgrade)
     monkeypatch.setattr(consistency_mixin, "run_alembic_downgrade", fake_downgrade)
-    monkeypatch.setattr(consistency_mixin, "get_current_revision", fake_current)
+    monkeypatch.setattr(consistency_mixin, "_get_current_heads", fake_heads)
 
     class TestMigrations(MigrationTestBase):
         migration_transaction_mode = "alembic"

@@ -133,8 +133,11 @@ This test:
 1. Gets all revisions from Alembic
 2. For each revision, the newest one included:
    - Upgrades to that revision
-   - Downgrades one step
+   - Downgrades that revision alone, back to its parent (a merge back to all of its parents)
    - Upgrades again
+
+A merged history with a single head is fine: each step follows the revision's own parents,
+not its neighbour in the list.
 
 **Catches**:
 - Migrations that work forward but fail on downgrade
