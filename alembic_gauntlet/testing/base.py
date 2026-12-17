@@ -39,6 +39,9 @@ class MigrationTestBase(
           ``"alembic"`` lets Alembic begin and commit its own, for migrations that use
           ``autocommit_block()`` or ``transaction_per_migration``; ``env.py`` must then
           run nothing on the injected connection before ``context.configure()``.
+        - ``migration_search_path_extra: tuple[str, ...]``: schemas put on the ``search_path``
+          after the isolated schema, such as ``("public",)`` for extensions installed there.
+          Empty by default, so the isolated schema is the only one the migrations see.
         - ``allowed_index_prefixes``, ``allowed_index_suffixes``, ``allowed_fk_prefixes``,
           ``allowed_fk_suffixes``, ``allowed_check_prefixes``, ``allowed_check_suffixes``,
           ``allowed_uq_prefixes``, ``allowed_uq_suffixes``, ``allowed_pk_prefixes``,

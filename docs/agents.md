@@ -68,10 +68,11 @@ Five nouns and one contract.
 * **The env.py contract** is the half you own. Before calling `alembic.command.upgrade` /
   `downgrade`, the runner sets `config.attributes["connection"]` (a live sync
   `Connection`, already inside `engine.begin()`, or outside any transaction in `"alembic"`
-  transaction mode) and `config.attributes["target_schema"]`
-  (the isolated schema name), and pops both in a `finally`. Your `env.py` must use the
-  injected connection when it is there, and must put the version table and the
-  `search_path` in `target_schema`. An `env.py` that ignores them migrates the wrong
+  transaction mode), `config.attributes["target_schema"]`
+  (the isolated schema name) and `config.attributes["search_path_extra"]` (a tuple, empty
+  by default), and pops them in a `finally`. Your `env.py` must use the
+  injected connection when it is there, and must put the version table in `target_schema`
+  and the `search_path` on `target_schema` followed by the extra schemas. An `env.py` that ignores them migrates the wrong
   database in the wrong schema and every test above becomes theatre. See
   [Configuring env.py](guide/env-py.md).
 * **`MigrationTestBase`** is `MigrationSchemaMixin` + `MigrationConsistencyMixin` +
@@ -139,8 +140,8 @@ base class.
 | Name | Kind | Signature and result |
 |---|---|---|
 | `MigrationTestBase` | class | the base class carrying all seven tests |
-| `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head", *, transaction_mode="outer") -> None` |
-| `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base", *, transaction_mode="outer") -> None` |
+| `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head", *, transaction_mode="outer", search_path_extra=()) -> None` |
+| `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base", *, transaction_mode="outer", search_path_extra=()) -> None` |
 | `get_current_revision` | coroutine | `(engine, target_schema="public") -> str | None` — `None` means base |
 | `get_all_revisions` | **sync** | `(alembic_config) -> list[str]`, base → head |
 | `create_isolated_migration_schema` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, one schema, dropped on close |
@@ -149,7 +150,9 @@ base class.
 `engine` is the first positional argument of every runner, and `alembic_config` the
 second. Both `target_schema` and `revision` are ordinary positional-or-keyword arguments;
 pass them by name. `transaction_mode` is keyword-only, `"outer"` or `"alembic"` (rule 4);
-any other value raises `ValueError` before a connection is opened.
+any other value raises `ValueError` before a connection is opened. `search_path_extra` is
+keyword-only too, a sequence of schema names put on the `search_path` after
+`target_schema` (rule 19); a bare string raises `TypeError`.
 
 ### `alembic_gauntlet.testing`
 
@@ -157,8 +160,8 @@ any other value raises `ValueError` before a connection is opened.
 |---|---|
 | `MigrationTestBase` | the three mixins, plus `migration_diff_ignore_tables: ClassVar[list[str]] = []` |
 | `MigrationSchemaMixin` | the `isolated_migration_schema` fixture, and nothing else |
-| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False` and `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` |
-| `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` as above |
+| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
+| `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` and `migration_search_path_extra` as above |
 | `MigrationDiff` | type alias `list[tuple[MigrateOperation, ...]]` — what `compare_metadata()` returns |
 
 ### Fixtures
@@ -195,6 +198,7 @@ message — there is no custom exception for a failed check.
 | `migration_diff_ignore_tables` | `[]` | added to `DEFAULT_IGNORE_TABLES` (`{"alembic_version"}`) for the diff test, and drops those tables from the check constraint, enum and naming tests |
 | `migration_diff_compare_server_default` | `False` | passes `compare_server_default` to Alembic in the diff test; rule 9 below says what agrees and what is reported |
 | `migration_transaction_mode` | `"outer"` | passed as `transaction_mode` to every upgrade and downgrade the six database tests run; `"alembic"` lets Alembic own the transactions, rule 4 below |
+| `migration_search_path_extra` | `()` | passed as `search_path_extra` to every upgrade and downgrade, and put on the drift test's `search_path`; `("public",)` makes extensions installed in `public` visible, rule 19 below |
 | `allowed_index_prefixes` | `["idx_", "uq_"]` | index names |
 | `allowed_index_suffixes` | `["_idx", "_pkey", "_key"]` | index names, one optional trailing digit tolerated (`users_pkey1`) |
 | `allowed_fk_prefixes` / `allowed_fk_suffixes` | `["fk_"]` / `["_fkey"]` | foreign key constraint names |
@@ -247,7 +251,7 @@ and `pk_constraint`.
 3. **Your `env.py` decides whether any of this is real.** It must run on
    `config.attributes["connection"]` when that key is present, and must pass
    `version_table_schema=target_schema` and `SET LOCAL search_path` to
-   `config.attributes["target_schema"]`. Ignore either and the tests pass while migrating
+   `config.attributes["target_schema"]`, followed by `config.attributes["search_path_extra"]`. Ignore any of them and the tests pass while migrating
    `public` on a connection nobody rolls back. Outside the tests, where the schema is
    `public`, pass `version_table_schema=None`: an explicit `"public"` makes
    `alembic revision --autogenerate` propose `op.drop_table('alembic_version')`. Use `SET LOCAL`, never plain `SET` — plain
@@ -261,7 +265,7 @@ and `pk_constraint`.
    transaction (`CREATE INDEX CONCURRENTLY`, `ALTER TYPE … ADD VALUE` on older servers, a
    commit between steps), set `migration_transaction_mode = "alembic"` on the test class,
    or pass `transaction_mode="alembic"` to the runners. The runner then sets `search_path` to
-   the isolated schema for the session, commits, and hands over a connection with no
+   the isolated schema and the `search_path_extra` schemas for the session, commits, and hands over a connection with no
    transaction open, so Alembic begins and commits its own as it does in production. In
    that mode `env.py` must run nothing on the injected connection before
    `context.configure()`, not even the `CREATE SCHEMA` and `SET LOCAL search_path` of
@@ -345,9 +349,21 @@ and `pk_constraint`.
     is what keeps a schema-scoped `search_path` from leaking into the next test and what
     makes `pytest -n auto` safe.
 18. **Schema names are validated before they reach SQL.** `validate_schema_name` runs on
-    every `target_schema` the runners are given, and rejects anything that is not a plain
+    every `target_schema` and every `search_path_extra` schema the runners are given, and rejects anything that is not a plain
     identifier, is longer than 63 characters, or is a PostgreSQL reserved word. Do not
     build schema names from unvalidated input and interpolate them yourself.
+19. **The `search_path` holds the isolated schema alone unless you add more.** An
+    extension lives in one schema per database, usually `public`, so once `pg_trgm` or
+    `vector` is installed there a migration in the isolated schema fails with
+    `operator class "gin_trgm_ops" does not exist` or `type "vector" does not exist`. Set
+    `migration_search_path_extra = ("public",)`: the path becomes
+    `"test_mig_a1b2c3d4", "public"` in both transaction modes and in the drift test, with every
+    name double-quoted. The drift test still compares only the isolated schema's tables, not
+    the ones it can see in `public`. In the default mode `env.py` builds it from
+    `config.attributes["search_path_extra"]`; in `"alembic"` mode the runner sets it. The
+    default is strict on purpose: with `public` on the path, a table missing from the
+    isolated schema resolves to `public`'s copy when `public` holds the application's
+    tables, and a bug can fail with a less direct error, or pass.
 
 ## Common mistakes
 
@@ -461,7 +477,7 @@ Fetch a page when the task is the one named beside it.
 | [Home](index.md) | the one-paragraph pitch and the shortest possible example |
 | [Quick start](guide/quickstart.md) | setting the suite up step by step, and what each of the seven tests catches |
 | [Configuration](guide/configuration.md) | every fixture and class attribute, with worked examples and the naming resolution order |
-| [Configuring env.py](guide/env-py.md) | the `connection` / `target_schema` contract, `SET LOCAL`, the `env.py` for `"alembic"` transaction mode, advisory locks, `include_object` filtering |
+| [Configuring env.py](guide/env-py.md) | the `connection` / `target_schema` contract, `SET LOCAL`, the `env.py` for `"alembic"` transaction mode, extensions and `search_path_extra`, advisory locks, `include_object` filtering |
 | [Advanced](guide/advanced.md) | composing mixins by hand, custom checks on the isolated schema, partitioned tables, CI shapes |
 | [API reference](reference/index.md) | an exact signature or docstring — HTML only, see above |
 | [Changelog](changelog.md) | what changed between versions |
