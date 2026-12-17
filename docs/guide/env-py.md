@@ -167,7 +167,7 @@ class TestMigrations(MigrationTestBase):
 The runner passes the schemas to `env.py` as `config.attributes["search_path_extra"]`,
 and the `env.py` above builds `SET LOCAL search_path TO "test_mig_a1b2c3d4", "public"` from
 both. In `"alembic"` transaction mode the runner sets that path itself. The drift test
-compares the schema with the same path.
+reflects with the same path, and still compares only the isolated schema's tables.
 
 The default stays strict on purpose. With `public` on the path, a table missing from the
 isolated schema resolves to `public`'s copy when `public` holds the application's tables

@@ -14,11 +14,19 @@ from typing import Literal
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import MetaData, text
+from sqlalchemy import Column, Integer, MetaData, Table, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from alembic_gauntlet import MigrationTestBase, create_isolated_migration_schema, run_alembic_upgrade
+from alembic_gauntlet import (
+    InvalidSchemaNameError,
+    MigrationTestBase,
+    ReservedWordSchemaNameError,
+    SchemaValidationError,
+    create_isolated_migration_schema,
+    run_alembic_upgrade,
+)
+from alembic_gauntlet.testing import MigrationConsistencyMixin
 from tests.integration.sample_app_extension.models import Base
 
 _SAMPLE_APP = Path(__file__).parent / "sample_app_extension"
@@ -69,6 +77,53 @@ async def test__extension_in_public__public_on_search_path__upgrade_succeeds(
             {"s": schema},
         )
     assert found == 1
+
+
+@pytest.fixture
+async def public_tables(migration_engine: AsyncEngine) -> AsyncGenerator[None, None]:
+    # A copy of a model table the migrations never create, and an extension-owned table.
+    async with migration_engine.begin() as conn:
+        await conn.execute(text("CREATE TABLE public.widget (id integer PRIMARY KEY)"))
+        await conn.execute(text("CREATE TABLE public.spatial_ref_sys (srid integer PRIMARY KEY)"))
+    yield
+    async with migration_engine.begin() as conn:
+        await conn.execute(text("DROP TABLE public.widget, public.spatial_ref_sys"))
+
+
+class _DriftWithPublic(MigrationConsistencyMixin):
+    migration_search_path_extra = ("public",)
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("extensions_in_public", "public_tables")
+async def test__drift__public_on_search_path__public_tables_not_compared(
+    migration_engine: AsyncEngine, schema: str
+) -> None:
+    await _DriftWithPublic().test_migrations_up_to_date(_config(), migration_engine, schema, Base.metadata)
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("extensions_in_public", "public_tables")
+async def test__drift__model_table_only_in_public__reported_missing(migration_engine: AsyncEngine, schema: str) -> None:
+    metadata = MetaData()
+    for table in Base.metadata.tables.values():
+        table.to_metadata(metadata)
+    Table("widget", metadata, Column("id", Integer, primary_key=True))
+
+    with pytest.raises(AssertionError, match="add_table"):
+        await _DriftWithPublic().test_migrations_up_to_date(_config(), migration_engine, schema, metadata)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("extra", "error"),
+    [(("bad-name",), InvalidSchemaNameError), (("public", "select"), ReservedWordSchemaNameError)],
+)
+async def test__runner__invalid_search_path_extra__raises(
+    migration_engine: AsyncEngine, schema: str, extra: tuple[str, ...], error: type[SchemaValidationError]
+) -> None:
+    with pytest.raises(error, match=extra[-1]):
+        await run_alembic_upgrade(migration_engine, _config(), target_schema=schema, search_path_extra=extra)
 
 
 @pytest.mark.integration

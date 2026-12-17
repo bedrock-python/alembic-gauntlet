@@ -207,7 +207,7 @@ The schemas are quoted and validated like the isolated schema. In `"alembic"` mo
 runner sets the path itself; in the default mode `env.py` builds it from
 `config.attributes["search_path_extra"]`, see
 [Extensions and other schemas](env-py.md#extensions-and-other-schemas). The drift test uses
-the same path. The runners take the same schemas as `search_path_extra=` when you call
+the same path and still compares only the isolated schema's tables. The runners take the same schemas as `search_path_extra=` when you call
 them yourself.
 
 ### allowed_index_prefixes

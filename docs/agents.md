@@ -160,7 +160,7 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 |---|---|
 | `MigrationTestBase` | the three mixins, plus `migration_diff_ignore_tables: ClassVar[list[str]] = []` |
 | `MigrationSchemaMixin` | the `isolated_migration_schema` fixture, and nothing else |
-| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False` `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
+| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
 | `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` and `migration_search_path_extra` as above |
 | `MigrationDiff` | type alias `list[tuple[MigrateOperation, ...]]` — what `compare_metadata()` returns |
 
@@ -251,7 +251,7 @@ and `pk_constraint`.
 3. **Your `env.py` decides whether any of this is real.** It must run on
    `config.attributes["connection"]` when that key is present, and must pass
    `version_table_schema=target_schema` and `SET LOCAL search_path` to
-   `config.attributes["target_schema"]`, followed by `config.attributes["search_path_extra"]`. Ignore either and the tests pass while migrating
+   `config.attributes["target_schema"]`, followed by `config.attributes["search_path_extra"]`. Ignore any of them and the tests pass while migrating
    `public` on a connection nobody rolls back. Outside the tests, where the schema is
    `public`, pass `version_table_schema=None`: an explicit `"public"` makes
    `alembic revision --autogenerate` propose `op.drop_table('alembic_version')`. Use `SET LOCAL`, never plain `SET` — plain
@@ -358,7 +358,8 @@ and `pk_constraint`.
     `operator class "gin_trgm_ops" does not exist` or `type "vector" does not exist`. Set
     `migration_search_path_extra = ("public",)`: the path becomes
     `"test_mig_a1b2c3d4", "public"` in both transaction modes and in the drift test, with every
-    name double-quoted. In the default mode `env.py` builds it from
+    name double-quoted. The drift test still compares only the isolated schema's tables, not
+    the ones it can see in `public`. In the default mode `env.py` builds it from
     `config.attributes["search_path_extra"]`; in `"alembic"` mode the runner sets it. The
     default is strict on purpose: with `public` on the path, a table missing from the
     isolated schema resolves to `public`'s copy when `public` holds the application's

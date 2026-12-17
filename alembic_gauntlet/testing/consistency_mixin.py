@@ -9,7 +9,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.operations.ops import MigrateOperation
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from alembic_gauntlet.utils.diff import (
     DEFAULT_IGNORE_TABLES,
@@ -143,8 +143,8 @@ class MigrationConsistencyMixin:
 
         def _run_check(sync_conn: Connection) -> MigrationDiff:
             validate_schema_name(isolated_migration_schema, sync_conn)
-            for schema in self.migration_search_path_extra:
-                validate_schema_name(schema, sync_conn)
+            # Reflection lists every table visible on the path; compare the isolated schema's only.
+            own_tables = set(inspect(sync_conn).get_table_names(schema=isolated_migration_schema))
             search_path = _format_search_path(isolated_migration_schema, self.migration_search_path_extra)
             sync_conn.execute(text("SELECT set_config('search_path', :s, true)"), {"s": search_path})
             ctx = MigrationContext.configure(
@@ -152,6 +152,7 @@ class MigrationConsistencyMixin:
                 opts={
                     "version_table_schema": isolated_migration_schema,
                     "compare_server_default": self.migration_diff_compare_server_default,
+                    "include_name": lambda name, type_, _parents: type_ != "table" or name in own_tables,
                 },
             )
             diff = compare_metadata(ctx, orm_metadata)
