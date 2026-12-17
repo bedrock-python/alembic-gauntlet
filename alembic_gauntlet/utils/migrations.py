@@ -130,6 +130,28 @@ async def get_current_revision(
         return await conn.run_sync(_get_rev)
 
 
+async def _get_current_heads(engine: AsyncEngine, target_schema: str) -> set[str]:
+    def _get_heads(sync_conn: Connection) -> set[str]:
+        validate_schema_name(target_schema, sync_conn)
+        ctx = MigrationContext.configure(sync_conn, opts={"version_table_schema": target_schema})
+        return set(ctx.get_current_heads())
+
+    async with engine.connect() as conn:
+        return await conn.run_sync(_get_heads)
+
+
+def _downgrade_target(script: ScriptDirectory, revision: str) -> str:
+    # The target that unapplies this revision alone. The parent's id would also unapply every
+    # other applied descendant of the parent, a sibling branch among them. "<rev>@-1" steps
+    # back along the revision's own branch; for a merge it is ambiguous, and "<rev>@<parent>"
+    # unapplies the merge alone, leaving all of its parents applied. Alembic before 1.12.1
+    # keeps a merge's down_revision as the list the script wrote.
+    down_revision = script.get_revision(revision).down_revision
+    if isinstance(down_revision, (tuple, list)):
+        return f"{revision}@{down_revision[0]}"
+    return f"{revision}@-1"
+
+
 def get_all_revisions(alembic_config: Config) -> list[str]:
     """Return all migration revision IDs in chronological order (base → head).
 
