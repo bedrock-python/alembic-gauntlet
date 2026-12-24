@@ -27,8 +27,13 @@ class MigrationTestBase(
         - ``alembic_config`` — reads ``alembic.ini`` from the current directory.
         - ``migration_engine`` — async engine with NullPool.
         - ``isolated_migration_schema`` — unique schema per test, auto-dropped.
+        - ``isolated_migration_db_url``: DSN ``migration_engine`` connects to, the test's own
+          database when ``migration_isolation`` is ``"database"``.
 
     Optional class attributes:
+        - ``migration_isolation: "schema" | "database"``: ``"schema"`` (the default) runs each
+          test in a schema of its own. ``"database"`` runs it in ``public`` of a database of its
+          own, for histories that name ``public`` themselves.
         - ``migration_diff_ignore_tables: list[str]`` — table names to exclude from
           the schema diff, check constraint, enum and naming checks (e.g. auto-generated
           partition tables).

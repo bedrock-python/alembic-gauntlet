@@ -9,6 +9,7 @@ from alembic_gauntlet.exceptions import (
 )
 from alembic_gauntlet.testing import MigrationTestBase
 from alembic_gauntlet.utils.migrations import (
+    create_isolated_migration_database,
     create_isolated_migration_schema,
     get_all_revisions,
     get_current_revision,
@@ -23,6 +24,7 @@ __all__ = [
     "ReservedWordSchemaNameError",
     "SchemaNameTooLongError",
     "SchemaValidationError",
+    "create_isolated_migration_database",
     "create_isolated_migration_schema",
     "get_all_revisions",
     "get_current_revision",
