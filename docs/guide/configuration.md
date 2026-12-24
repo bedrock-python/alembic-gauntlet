@@ -94,7 +94,72 @@ async def migration_engine(self, migration_db_url: str) -> AsyncEngine:
 - SQL query logging
 - Connection middleware
 
+With [`migration_isolation = "database"`](#migration_isolation) build the engine from the
+`isolated_migration_db_url` fixture instead of `migration_db_url`.
+
+### isolated_migration_db_url
+
+**Purpose**: The URL the default `migration_engine` connects to. It is `migration_db_url`, or a
+fresh database with [`migration_isolation = "database"`](#migration_isolation). Override it to
+prepare that database, for example to install an extension the migrations expect to find:
+
+```python
+from collections.abc import AsyncGenerator
+
+from alembic_gauntlet import create_isolated_migration_database
+
+
+@pytest.fixture
+async def isolated_migration_db_url(self, migration_db_url: str) -> AsyncGenerator[str, None]:
+    async for url in create_isolated_migration_database(migration_db_url):
+        engine = create_async_engine(url, poolclass=NullPool)
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION vector"))
+        await engine.dispose()
+        yield url
+```
+
 ## Class attributes
+
+### migration_isolation
+
+**Purpose**: Choose what keeps the tests apart: a schema per test, or a database per test.
+
+```python
+from typing import ClassVar, Literal
+
+
+class TestMyMigrations(MigrationTestBase):
+    migration_isolation: ClassVar[Literal["schema", "database"]] = "database"
+```
+
+**Default**: `"schema"`: each test migrates a `test_mig_*` schema in the database of
+`migration_db_url`.
+
+**`"database"`**: each test creates an empty `test_mig_*` database on the same server, migrates
+`public` there and drops the database at the end. Use it when the history names `public`
+itself, which in a schema of its own points at the wrong place:
+
+- `op.sync_enum_values("public", ...)` from alembic-postgresql-enum
+- `ALTER TYPE public.job_status ...`, or `schema="public"` in an operation
+- a guard with `WHERE table_schema = 'public'`
+
+It also suits a history that creates other schemas or extensions, which the default leaves in
+the shared database. `env.py` sees `target_schema = "public"` and takes the path it takes in
+production.
+
+**Cost**:
+
+- The role in `migration_db_url` needs `CREATEDB`, and the server PostgreSQL 13 or newer.
+- Creating and dropping a database takes longer than a schema, some tenths of a second per test.
+- The database is a copy of `template1`, so nothing from the database in `migration_db_url` is
+  there. Prepare it in [`isolated_migration_db_url`](#isolated_migration_db_url) if the
+  migrations expect something they do not create.
+
+The tests downgrade `public` to base here, so they first check that `migration_engine` connects
+to the new database and raise `RuntimeError` when it does not. The database in
+`migration_db_url` is only used to create and drop the other one. Any other value raises
+`ValueError`.
 
 ### migration_diff_ignore_tables
 

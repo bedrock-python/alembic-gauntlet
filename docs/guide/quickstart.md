@@ -346,6 +346,12 @@ or the `vector` type, and the tests put only the isolated schema on the `search_
 `env.py` from `config.attributes["search_path_extra"]`; see
 [Extensions and other schemas](env-py.md#extensions-and-other-schemas).
 
+### Test fails: type or table "public.…" does not exist
+
+A migration names the `public` schema, and the tests run it in a schema of their own. Set
+`migration_isolation = "database"` on the test class to give each test a database instead; see
+[Configuration](configuration.md#migration_isolation).
+
 ### Connection errors
 
 Verify database URL and credentials:

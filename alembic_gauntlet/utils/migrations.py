@@ -11,7 +11,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -223,4 +223,38 @@ async def create_isolated_migration_schema(
         async with engine.connect() as conn:
             await conn.execute(DropSchema(schema, cascade=True, if_exists=True))
             await conn.commit()
+        await engine.dispose()
+
+
+async def create_isolated_migration_database(
+    migration_db_url: str,
+) -> AsyncGenerator[str, None]:
+    """Create an empty PostgreSQL database for one test run, yield its URL, then drop it.
+
+    The database is created on the server ``migration_db_url`` points to, through a connection
+    to that URL; the database named there is not touched. The role needs ``CREATEDB``, and
+    dropping with connections still open needs PostgreSQL 13.
+
+    Database name format: ``test_mig_{8-char hex}``.
+
+    Args:
+        migration_db_url: Async DSN for the test database.
+
+    Yields:
+        ``migration_db_url`` with the name of the freshly created database.
+    """
+    url = make_url(migration_db_url)
+    database = f"test_mig_{uuid.uuid4().hex[:8]}"
+
+    # CREATE DATABASE and DROP DATABASE cannot run inside a transaction.
+    engine = create_async_engine(url, echo=False, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text(f'CREATE DATABASE "{database}"'))
+        try:
+            yield url.set(database=database).render_as_string(hide_password=False)
+        finally:
+            async with engine.connect() as conn:
+                await conn.execute(text(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)'))
+    finally:
         await engine.dispose()

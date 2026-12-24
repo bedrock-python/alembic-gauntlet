@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from alembic.config import Config
 
+from alembic_gauntlet import MigrationTestBase
 from alembic_gauntlet.fixtures import _create_alembic_config
 
 
@@ -52,3 +53,8 @@ def test__create_alembic_config__no_script_location__sets_default(tmp_path: Path
 
     # Assert
     assert config.get_main_option("script_location") == "migrations"
+
+
+@pytest.mark.unit
+def test__migration_test_base__isolation__defaults_to_schema() -> None:
+    assert MigrationTestBase.migration_isolation == "schema"

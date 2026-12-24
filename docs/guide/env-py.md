@@ -146,6 +146,12 @@ it creates an isolated `test_mig_*` schema for each test.
 For the `public` schema you can skip both steps — PostgreSQL's default
 `search_path` already includes `public`.
 
+A history that names `public` itself, in `ALTER TYPE public.job_status` or in a guard on
+`table_schema = 'public'`, does not work in another schema. Set
+`migration_isolation = "database"` on the test class: each test then migrates `public` of a
+database of its own, and `env.py` gets `target_schema = "public"`. See
+[Configuration](configuration.md#migration_isolation).
+
 ## Extensions and other schemas
 
 The isolated schema is the only one on the `search_path` by default. An extension, though,

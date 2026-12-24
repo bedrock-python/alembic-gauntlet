@@ -11,7 +11,7 @@
 | Install | `pip install "alembic-gauntlet[asyncio]"` · extras: `asyncio` (pytest-asyncio), `testcontainers` |
 | Also install | an async PostgreSQL driver (`asyncpg`); `pytest-asyncio` comes with the `asyncio` extra and has to run in `asyncio_mode = "auto"` |
 | Entry point | `MigrationTestBase` — inherit it, supply two fixtures, get seven tests |
-| Pytest plugin | `alembic_gauntlet.fixtures` is registered under `pytest11`, so `alembic_config` and `migration_engine` exist with no import and no conftest entry |
+| Pytest plugin | `alembic_gauntlet.fixtures` is registered under `pytest11`, so `alembic_config`, `isolated_migration_db_url` and `migration_engine` exist with no import and no conftest entry |
 | Async / sync | everything that touches the database is a coroutine over an `AsyncEngine`; the naming, diff and validation helpers are ordinary sync functions |
 | Source | <https://github.com/bedrock-python/alembic-gauntlet> |
 
@@ -59,12 +59,13 @@ Five nouns and one contract.
 * **`alembic_config`** comes from the plugin: `Config("alembic.ini")` read from the
   process working directory, with `script_location` defaulting to `migrations` when the
   ini leaves it empty. Override the fixture when your ini lives elsewhere.
-* **`migration_engine`** comes from the plugin: `create_async_engine(migration_db_url,
+* **`migration_engine`** comes from the plugin: `create_async_engine(isolated_migration_db_url,
   poolclass=NullPool)`, function-scoped, disposed after each test. `NullPool` is the point
   — no connection is reused between tests, which is what makes parallel runs safe.
 * **`isolated_migration_schema`** comes from `MigrationSchemaMixin`: a fresh
   `test_mig_<8 hex chars>` schema created on its own engine, yielded to the test, then
-  dropped with `CASCADE`. One schema per test.
+  dropped with `CASCADE`. One schema per test. With `migration_isolation = "database"` it is
+  `public` of a database created for the test, rule 20.
 * **The env.py contract** is the half you own. Before calling `alembic.command.upgrade` /
   `downgrade`, the runner sets `config.attributes["connection"]` (a live sync
   `Connection`, already inside `engine.begin()`, or outside any transaction in `"alembic"`
@@ -145,6 +146,7 @@ base class.
 | `get_current_revision` | coroutine | `(engine, target_schema="public") -> str | None` — `None` means base |
 | `get_all_revisions` | **sync** | `(alembic_config) -> list[str]`, base → head |
 | `create_isolated_migration_schema` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, one schema, dropped on close |
+| `create_isolated_migration_database` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, the URL of one empty database, dropped on close |
 | `SchemaValidationError` and four subclasses | exceptions | see [Errors](#errors) |
 
 `engine` is the first positional argument of every runner, and `alembic_config` the
@@ -159,7 +161,7 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 | Name | What it carries |
 |---|---|
 | `MigrationTestBase` | the three mixins, plus `migration_diff_ignore_tables: ClassVar[list[str]] = []` |
-| `MigrationSchemaMixin` | the `isolated_migration_schema` fixture, and nothing else |
+| `MigrationSchemaMixin` | the `isolated_migration_schema` fixture and `migration_isolation: ClassVar[Literal["schema", "database"]] = "schema"` |
 | `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_diff_use_env_options: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
 | `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` and `migration_search_path_extra` as above |
 | `MigrationDiff` | type alias `list[tuple[MigrateOperation, ...]]` — what `compare_metadata()` returns |
@@ -172,8 +174,9 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 | `orm_metadata` | **you** | yours | `MetaData` of your models |
 | `migration_db_url` | `alembic_gauntlet.contrib.testcontainers`, imported into a conftest | session | starts `postgres:17-alpine`, yields its DSN rewritten to `postgresql+asyncpg://` |
 | `alembic_config` | plugin (`alembic_gauntlet.fixtures`) | function | `Config("alembic.ini")` from the CWD; `FileNotFoundError` if it is not there |
-| `migration_engine` | plugin | function | `AsyncEngine` with `NullPool`, disposed afterwards |
-| `isolated_migration_schema` | `MigrationSchemaMixin` | function | `test_mig_<8 hex chars>`, dropped with `CASCADE` |
+| `isolated_migration_db_url` | plugin | function | `migration_db_url`, or the URL of the test's own database when `migration_isolation` is `"database"` |
+| `migration_engine` | plugin | function | `AsyncEngine` with `NullPool` on `isolated_migration_db_url`, disposed afterwards |
+| `isolated_migration_schema` | `MigrationSchemaMixin` | function | `test_mig_<8 hex chars>`, dropped with `CASCADE`; `public` when `migration_isolation` is `"database"` |
 
 ### The seven tests
 
@@ -195,6 +198,7 @@ message — there is no custom exception for a failed check.
 
 | Attribute | Default | Effect |
 |---|---|---|
+| `migration_isolation` | `"schema"` | `"database"` gives each test a database and migrates `public` there, for histories that name `public`; rule 20 below |
 | `migration_diff_ignore_tables` | `[]` | added to `DEFAULT_IGNORE_TABLES` (`{"alembic_version"}`) for the diff test, and drops those tables from the check constraint, enum and naming tests |
 | `migration_diff_compare_server_default` | `False` | passes `compare_server_default` to Alembic in the diff test; rule 9 below says what agrees and what is reported |
 | `migration_diff_use_env_options` | `False` | the diff test compares with the options `env.py` passes to `context.configure()`, rule 8 below |
@@ -351,7 +355,8 @@ and `pk_constraint`.
     test function cannot request it; call `create_isolated_migration_schema` instead.
 16. **`create_isolated_migration_schema` is an async generator, not a context manager.**
     Drive it with `async for`, or wrap it in your own fixture; it has no `__aenter__`, so
-    `async with` fails before the schema is ever created.
+    `async with` fails before the schema is ever created. The same goes for
+    `create_isolated_migration_database`.
 17. **Keep `NullPool` if you replace `migration_engine`.** Function scope plus `NullPool`
     is what keeps a schema-scoped `search_path` from leaking into the next test and what
     makes `pytest -n auto` safe.
@@ -371,6 +376,16 @@ and `pk_constraint`.
     default is strict on purpose: with `public` on the path, a table missing from the
     isolated schema resolves to `public`'s copy when `public` holds the application's
     tables, and a bug can fail with a less direct error, or pass.
+20. **A history that names `public` needs a database per test.** `ALTER TYPE public.x`,
+    `op.sync_enum_values("public", …)` or a guard on `table_schema = 'public'` miss the
+    isolated schema and fail, or skip their work. Set `migration_isolation = "database"`:
+    each test creates a `test_mig_*` database on the server of `migration_db_url`, migrates
+    `public` there with `target_schema = "public"`, and drops it. The role needs `CREATEDB`,
+    the server PostgreSQL 13. The database starts as a copy of `template1`; override
+    `isolated_migration_db_url` and wrap `create_isolated_migration_database` to install what
+    the migrations do not create. A custom `migration_engine` must be built from
+    `isolated_migration_db_url`: one built from `migration_db_url` would upgrade and
+    downgrade the real `public`, so the tests raise `RuntimeError` instead.
 
 ## Common mistakes
 
