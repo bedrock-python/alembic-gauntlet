@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
+from alembic.autogenerate import compare_metadata
+from alembic.runtime.environment import EnvironmentContext
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from alembic.util.sqla_compat import _get_constraint_final_name
 from sqlalchemy import CheckConstraint, Enum, inspect
 from sqlalchemy.dialects.postgresql.base import PGInspector
 
+from alembic_gauntlet.utils.migrations import _SCHEMA_PREFIX, _run_command, _TransactionMode
+
 if TYPE_CHECKING:
+    from alembic.config import Config
     from sqlalchemy import MetaData
     from sqlalchemy.engine import Connection
+    from sqlalchemy.ext.asyncio import AsyncEngine
 
 DEFAULT_IGNORE_TABLES: frozenset[str] = frozenset({"alembic_version"})
 
@@ -36,6 +45,65 @@ def is_ignored_diff_item(diff_item: tuple, ignore_tables: frozenset[str]) -> boo
         name = getattr(table, "name", None) if table is not None else None
         return name in ignore_tables if name else False
     return False
+
+
+def _compare_to_metadata(
+    sync_conn: Connection, metadata: MetaData, schema: str, opts: Mapping[str, Any]
+) -> list[tuple[Any, ...]]:
+    # Reflection lists every table visible on the search_path; compare the isolated schema's only.
+    own_tables = set(inspect(sync_conn).get_table_names(schema=schema))
+    include_name = opts.get("include_name")
+
+    def _include_name(name: str | None, type_: str, parent_names: Any) -> bool:
+        if type_ == "table" and parent_names.get("schema_name") is None and name not in own_tables:
+            return False
+        # With include_schemas the isolated schema is listed twice, as the default schema and by
+        # name, next to the schemas of tests running in parallel.
+        if type_ == "schema" and name is not None and (name == schema or name.startswith(_SCHEMA_PREFIX)):
+            return False
+        return include_name is None or include_name(name, type_, parent_names)
+
+    context = MigrationContext.configure(sync_conn, opts={**opts, "include_name": _include_name})
+    diff = compare_metadata(context, metadata)
+    assert isinstance(diff, list)
+    return diff
+
+
+async def _compare_through_env(
+    engine: AsyncEngine,
+    alembic_config: Config,
+    metadata: MetaData,
+    schema: str,
+    *,
+    transaction_mode: _TransactionMode,
+    search_path_extra: Sequence[str],
+    compare_server_default: bool,
+) -> list[tuple[Any, ...]]:
+    # Runs env.py the way "alembic check" does, with a function in place of the migrations, and
+    # compares with the options env.py passed to context.configure().
+    diffs: list[list[tuple[Any, ...]]] = []
+
+    def _compare(_heads: Any, context: MigrationContext) -> list[Any]:
+        assert context.connection is not None
+        opts = {
+            **context.opts,
+            "compare_server_default": context.opts.get("compare_server_default") or compare_server_default,
+            # Alembic leaves its version table out when it is in the schema being compared, and
+            # the isolated schema is compared as the default one.
+            "version_table_schema": None,
+        }
+        diffs.append(_compare_to_metadata(context.connection, metadata, schema, opts))
+        return []
+
+    def _run_env(config: Config, _revision: str) -> None:
+        script = ScriptDirectory.from_config(config)
+        with EnvironmentContext(config, script, fn=_compare):
+            script.run_env()
+
+    await _run_command(_run_env, engine, alembic_config, schema, "head", transaction_mode, search_path_extra)
+    if not diffs:
+        raise RuntimeError("env.py did not call context.run_migrations(), so nothing was compared.")
+    return [item for diff in diffs for item in diff]
 
 
 def compare_check_constraints(

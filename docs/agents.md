@@ -160,7 +160,7 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 |---|---|
 | `MigrationTestBase` | the three mixins, plus `migration_diff_ignore_tables: ClassVar[list[str]] = []` |
 | `MigrationSchemaMixin` | the `isolated_migration_schema` fixture, and nothing else |
-| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
+| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_diff_use_env_options: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
 | `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` and `migration_search_path_extra` as above |
 | `MigrationDiff` | type alias `list[tuple[MigrateOperation, ...]]` — what `compare_metadata()` returns |
 
@@ -180,7 +180,7 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 | Test | Requests | Asserts |
 |---|---|---|
 | `test_stairway_upgrade_downgrade` | config, engine, schema | for each revision base → head, the head included: upgrade to it, it is a current head, downgrade that revision alone (rule 6), it is no longer a head, upgrade back, the heads are the same as before the downgrade |
-| `test_migrations_up_to_date` | config, engine, schema, `orm_metadata` | after a full upgrade, `compare_metadata()` against your metadata is empty once ignored tables are filtered out; server defaults take part only when `migration_diff_compare_server_default` is on |
+| `test_migrations_up_to_date` | config, engine, schema, `orm_metadata` | after a full upgrade, `compare_metadata()` against your metadata is empty once ignored tables are filtered out; server defaults take part only when `migration_diff_compare_server_default` is on, and the options of `env.py` only when `migration_diff_use_env_options` is |
 | `test_check_constraints_match` | config, engine, schema, `orm_metadata` | after a full upgrade, every named CHECK constraint in your metadata exists under the name the DDL would give it, and a table whose model names all of its check constraints has no others |
 | `test_enum_values_match` | config, engine, schema, `orm_metadata` | after a full upgrade, every native, named `Enum` column's values equal the database type's labels, in order |
 | `test_single_head_revision` | config | `ScriptDirectory.get_revisions("heads")` has exactly one entry |
@@ -197,6 +197,7 @@ message — there is no custom exception for a failed check.
 |---|---|---|
 | `migration_diff_ignore_tables` | `[]` | added to `DEFAULT_IGNORE_TABLES` (`{"alembic_version"}`) for the diff test, and drops those tables from the check constraint, enum and naming tests |
 | `migration_diff_compare_server_default` | `False` | passes `compare_server_default` to Alembic in the diff test; rule 9 below says what agrees and what is reported |
+| `migration_diff_use_env_options` | `False` | the diff test compares with the options `env.py` passes to `context.configure()`, rule 8 below |
 | `migration_transaction_mode` | `"outer"` | passed as `transaction_mode` to every upgrade and downgrade the six database tests run; `"alembic"` lets Alembic own the transactions, rule 4 below |
 | `migration_search_path_extra` | `()` | passed as `search_path_extra` to every upgrade and downgrade, and put on the drift test's `search_path`; `("public",)` makes extensions installed in `public` visible, rule 19 below |
 | `allowed_index_prefixes` | `["idx_", "uq_"]` | index names |
@@ -292,7 +293,13 @@ and `pk_constraint`.
    `is_ignored_diff_item` recognises `remove_table` and `remove_index`, meaning tables in
    the database that your models do not know about. A table your models declare and the
    migrations never created is always reported, whatever you list. The check constraint,
-   enum and naming tests skip the listed tables outright.
+   enum and naming tests skip the listed tables outright. For anything finer, filter in
+   `env.py` and set `migration_diff_use_env_options = True`: the diff test then runs `env.py`
+   with the comparison in place of the migrations and uses its `compare_type`,
+   `compare_server_default`, `include_object`, `include_name` and `include_schemas`, still
+   against `orm_metadata`. Without it those options have no effect here, and the test reports
+   differences `alembic check` does not. `process_revision_directives` is never called, and an
+   `env.py` that does not reach `context.run_migrations()` raises `RuntimeError`.
 9. **Server defaults are compared only on request.** `compare_metadata()` skips them
    unless `compare_server_default` is set, and the diff test passes
    `migration_diff_compare_server_default`, which is `False`. With it on, Alembic's

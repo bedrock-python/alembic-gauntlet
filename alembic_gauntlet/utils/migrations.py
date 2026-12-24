@@ -19,6 +19,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from alembic_gauntlet.utils.validation import validate_schema_name
 
 _TransactionMode = Literal["outer", "alembic"]
+_SCHEMA_PREFIX = "test_mig_"
 
 
 async def run_alembic_upgrade(
@@ -207,7 +208,7 @@ async def create_isolated_migration_schema(
     Yields:
         The name of the freshly created schema.
     """
-    schema = f"test_mig_{uuid.uuid4().hex[:8]}"
+    schema = f"{_SCHEMA_PREFIX}{uuid.uuid4().hex[:8]}"
     validate_schema_name(schema)
 
     engine = create_async_engine(migration_db_url, echo=False, poolclass=NullPool)
