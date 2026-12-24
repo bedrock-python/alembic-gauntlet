@@ -217,6 +217,42 @@ the server whether the expressions are equal, so the spelling rarely matters:
 
 A serial or identity primary key is never compared.
 
+### migration_diff_use_env_options
+
+**Purpose**: Compare in `test_migrations_up_to_date` with the options your `env.py` passes to
+`context.configure()`, so the test reports what `alembic check` would.
+
+```python
+from typing import ClassVar
+
+
+class TestMyMigrations(MigrationTestBase):
+    migration_diff_use_env_options: ClassVar[bool] = True
+```
+
+**Default**: `False`: the test compares with Alembic's defaults, and `compare_type`,
+`compare_server_default`, `include_object`, `include_name` and `include_schemas` from `env.py`
+have no effect.
+
+**`True`**: after the upgrade the test runs `env.py` once more, with the comparison in place of
+the migrations, and takes every comparison option from there. Use it when the project already
+filters autogenerate, for example with `include_object` for raw-SQL indexes or with
+`compare_type=False`.
+
+What stays the same:
+
+- The comparison is against the `orm_metadata` fixture, not `target_metadata` from `env.py`.
+- Only the isolated schema's tables are compared. With `include_schemas=True` the other
+  schemas `env.py` lets through are compared too, except those of tests running in parallel.
+  They are shared by every test on the database.
+- `migration_diff_ignore_tables` is applied to the result.
+- `migration_diff_compare_server_default = True` turns the server default comparison on when
+  `env.py` leaves it off. A callable in `env.py` is kept.
+
+`process_revision_directives` is not called: `alembic check` runs that hook on the revision it
+would generate, and here there is none. The CHECK constraint, enum and naming tests do not use
+these options. An `env.py` that never calls `context.run_migrations()` raises `RuntimeError`.
+
 ### migration_transaction_mode
 
 **Purpose**: Choose who owns the transactions while the tests upgrade and downgrade.

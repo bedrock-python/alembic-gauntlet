@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 import pytest
-from alembic.autogenerate import compare_metadata
 from alembic.operations.ops import MigrateOperation
-from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 
 from alembic_gauntlet.utils.diff import (
     DEFAULT_IGNORE_TABLES,
+    _compare_through_env,
+    _compare_to_metadata,
     compare_check_constraints,
     compare_enums,
     is_ignored_diff_item,
@@ -56,6 +56,10 @@ class MigrationConsistencyMixin:
           the drift check. Empty by default, so a table missing from the isolated schema cannot
           resolve to a copy elsewhere; ``("public",)`` makes extensions installed in ``public``
           visible.
+        - ``migration_diff_use_env_options: bool``: make ``test_migrations_up_to_date`` compare
+          with the options ``env.py`` passes to ``context.configure()``, such as
+          ``compare_type``, ``include_object``, ``include_name`` and ``include_schemas``. Off by
+          default, when Alembic's defaults apply.
         - ``migration_stairway_from: str | None``: the oldest revision whose downgrade is
           tested. The stairway applies its ancestors without downgrading them, and
           ``test_downgrade_all_the_way`` stops once it is unapplied. ``None`` (the default)
@@ -63,6 +67,7 @@ class MigrationConsistencyMixin:
     """
 
     migration_diff_compare_server_default: ClassVar[bool] = False
+    migration_diff_use_env_options: ClassVar[bool] = False
     migration_transaction_mode: ClassVar[_TransactionMode] = "outer"
     migration_search_path_extra: ClassVar[tuple[str, ...]] = ()
     migration_stairway_from: ClassVar[str | None] = None
@@ -151,24 +156,28 @@ class MigrationConsistencyMixin:
 
         def _run_check(sync_conn: Connection) -> MigrationDiff:
             validate_schema_name(isolated_migration_schema, sync_conn)
-            # Reflection lists every table visible on the path; compare the isolated schema's only.
-            own_tables = set(inspect(sync_conn).get_table_names(schema=isolated_migration_schema))
             search_path = _format_search_path(isolated_migration_schema, self.migration_search_path_extra)
             sync_conn.execute(text("SELECT set_config('search_path', :s, true)"), {"s": search_path})
-            ctx = MigrationContext.configure(
-                sync_conn,
-                opts={
-                    "version_table_schema": isolated_migration_schema,
-                    "compare_server_default": self.migration_diff_compare_server_default,
-                    "include_name": lambda name, type_, _parents: type_ != "table" or name in own_tables,
-                },
-            )
-            diff = compare_metadata(ctx, orm_metadata)
-            assert isinstance(diff, list)
-            return [d for d in diff if not is_ignored_diff_item(d, ignore_tables)]
+            opts = {
+                "version_table_schema": isolated_migration_schema,
+                "compare_server_default": self.migration_diff_compare_server_default,
+            }
+            return _compare_to_metadata(sync_conn, orm_metadata, isolated_migration_schema, opts)
 
-        async with migration_engine.connect() as conn:
-            diff = await conn.run_sync(_run_check)
+        if self.migration_diff_use_env_options:
+            found = await _compare_through_env(
+                migration_engine,
+                alembic_config,
+                orm_metadata,
+                isolated_migration_schema,
+                transaction_mode=self.migration_transaction_mode,
+                search_path_extra=self.migration_search_path_extra,
+                compare_server_default=self.migration_diff_compare_server_default,
+            )
+        else:
+            async with migration_engine.connect() as conn:
+                found = await conn.run_sync(_run_check)
+        diff = [d for d in found if not is_ignored_diff_item(d, ignore_tables)]
 
         assert not diff, (
             f"Database schema is out of sync with ORM models. Differences:\n{diff}\n"

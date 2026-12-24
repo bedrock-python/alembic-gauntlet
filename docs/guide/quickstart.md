@@ -296,6 +296,11 @@ Your migrations are out of sync with ORM models. Run:
 alembic revision --autogenerate -m "sync models"
 ```
 
+If `alembic check` is clean and only the test reports differences, your `env.py` passes options
+such as `compare_type=False` or `include_object` to `context.configure()`. Set
+`migration_diff_use_env_options = True` on the test class to compare with them; see
+[Configuration](configuration.md#migration_diff_use_env_options).
+
 ### Test fails: "CHECK constraints are out of sync"
 
 A named CHECK constraint is in your models and not in the database, or the other way

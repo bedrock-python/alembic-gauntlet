@@ -312,6 +312,11 @@ context.configure(
 )
 ```
 
+`test_migrations_up_to_date` ignores these options by default. Set
+`migration_diff_use_env_options = True` on the test class to make it compare the way
+`alembic check` does with this `env.py`; see
+[Configuration](configuration.md#migration_diff_use_env_options).
+
 ## Loading database credentials
 
 `env.py` is responsible for building the database URL. A common pattern is to
