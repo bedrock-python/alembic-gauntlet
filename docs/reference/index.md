@@ -49,6 +49,7 @@ Auto-generated API documentation from source code using [mkdocstrings](https://m
         - get_current_revision
         - get_all_revisions
         - create_isolated_migration_schema
+        - create_isolated_migration_database
 
 ### Schema validation
 
@@ -99,6 +100,7 @@ Auto-generated API documentation from source code using [mkdocstrings](https://m
       heading_level: 4
       members:
         - alembic_config
+        - isolated_migration_db_url
         - migration_engine
 
 ## Exceptions
