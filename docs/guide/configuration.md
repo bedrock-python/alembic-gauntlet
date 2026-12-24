@@ -275,6 +275,33 @@ runner sets the path itself; in the default mode `env.py` builds it from
 the same path and still compares only the isolated schema's tables. The runners take the same schemas as `search_path_extra=` when you call
 them yourself.
 
+### migration_stairway_from
+
+**Purpose**: Start the stairway above old revisions whose downgrades are known to be broken.
+
+```python
+from typing import ClassVar
+
+
+class TestMyMigrations(MigrationTestBase):
+    migration_stairway_from: ClassVar[str | None] = "2441b7ff5da9"
+```
+
+**Default**: `None`: the stairway and the full downgrade test every revision.
+
+**A revision id**: the oldest revision whose downgrade is tested. Everything below it is
+applied and never downgraded: `test_stairway_upgrade_downgrade` upgrades through it, and
+`test_downgrade_all_the_way` stops once the named revision is unapplied. The other tests do
+not change. `"head"` tests the newest revision alone.
+
+"Below" means the ancestors of the revision, the ones it `depends_on` included. A revision on
+a sibling branch is not an ancestor and is still tested, so to skip both sides of an old
+branch name the merge that joins them, or a revision above it. An id that does not exist
+raises Alembic's `CommandError`.
+
+The old revisions still have to upgrade from an empty schema. A history that starts from
+`create_all()` and `alembic stamp` cannot be replayed, and this attribute does not help it.
+
 ### allowed_index_prefixes
 
 **Purpose**: Allowed prefixes for index names.
@@ -548,6 +575,9 @@ async def test_naming_conventions(self, *args, **kwargs):
 ```
 
 ### Skip stairway test for specific revision
+
+When the broken downgrades are all at the old end of the history, set
+[`migration_stairway_from`](#migration_stairway_from) instead. For one revision in the middle:
 
 ```python
 async def test_stairway_upgrade_downgrade(

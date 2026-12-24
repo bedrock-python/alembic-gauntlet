@@ -325,6 +325,11 @@ The same mistake can also show up as an error in an upgrade: if the stairway tes
 `DuplicateTable` or `DuplicateColumn` when it upgrades a revision the second time, that revision's
 `downgrade()` left the object behind.
 
+If the broken downgrades are old and nobody will roll back that far, name the oldest revision
+worth testing: `migration_stairway_from = "2441b7ff5da9"`. The stairway and the full downgrade
+then leave everything below it alone; see
+[Configuration](configuration.md#migration_stairway_from).
+
 ### Test fails: AssertionError in autocommit_block
 
 A migration uses `op.get_context().autocommit_block()`, for example for
