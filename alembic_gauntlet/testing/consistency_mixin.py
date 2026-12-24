@@ -21,6 +21,7 @@ from alembic_gauntlet.utils.migrations import (
     _downgrade_target,
     _format_search_path,
     _get_current_heads,
+    _revisions_from,
     _TransactionMode,
     get_all_revisions,
     run_alembic_downgrade,
@@ -59,12 +60,17 @@ class MigrationConsistencyMixin:
           with the options ``env.py`` passes to ``context.configure()``, such as
           ``compare_type``, ``include_object``, ``include_name`` and ``include_schemas``. Off by
           default, when Alembic's defaults apply.
+        - ``migration_stairway_from: str | None``: the oldest revision whose downgrade is
+          tested. The stairway applies its ancestors without downgrading them, and
+          ``test_downgrade_all_the_way`` stops once it is unapplied. ``None`` (the default)
+          tests every revision. For histories whose old downgrades are known to be broken.
     """
 
     migration_diff_compare_server_default: ClassVar[bool] = False
     migration_diff_use_env_options: ClassVar[bool] = False
     migration_transaction_mode: ClassVar[_TransactionMode] = "outer"
     migration_search_path_extra: ClassVar[tuple[str, ...]] = ()
+    migration_stairway_from: ClassVar[str | None] = None
 
     async def test_stairway_upgrade_downgrade(
         self,
@@ -82,6 +88,8 @@ class MigrationConsistencyMixin:
         4. Upgrade back and assert the heads are what they were before the downgrade. A
            downgrade that leaves behind a table or column its upgrade creates fails here,
            on the second ``upgrade()``.
+
+        With ``migration_stairway_from`` set, the ancestors of that revision are only upgraded.
         """
         revisions = get_all_revisions(alembic_config)
         if not revisions:
@@ -89,7 +97,7 @@ class MigrationConsistencyMixin:
         script = ScriptDirectory.from_config(alembic_config)
         mode = self.migration_transaction_mode
 
-        for revision in revisions:
+        for revision in _revisions_from(script, revisions, self.migration_stairway_from):
             await run_alembic_upgrade(
                 migration_engine,
                 alembic_config,
@@ -246,7 +254,11 @@ class MigrationConsistencyMixin:
         migration_engine: AsyncEngine,
         isolated_migration_schema: str,
     ) -> None:
-        """Verify all migrations can be downgraded to base one by one."""
+        """Verify all migrations can be downgraded to base one by one.
+
+        With ``migration_stairway_from`` set, that revision is the last one downgraded and its
+        ancestors stay applied.
+        """
         mode = self.migration_transaction_mode
         await run_alembic_upgrade(
             migration_engine,
@@ -261,8 +273,9 @@ class MigrationConsistencyMixin:
         if not revisions:
             pytest.skip("No migrations found.")
         script = ScriptDirectory.from_config(alembic_config)
+        downgraded = _revisions_from(script, revisions, self.migration_stairway_from)
 
-        for revision in reversed(revisions):
+        for revision in reversed(downgraded):
             heads = await _get_current_heads(migration_engine, isolated_migration_schema)
             assert revision in heads, f"Expected {revision!r} among the current heads, got {sorted(heads)!r}."
 
@@ -276,4 +289,5 @@ class MigrationConsistencyMixin:
             )
 
         final = await _get_current_heads(migration_engine, isolated_migration_schema)
-        assert not final, f"After full downgrade expected base, got heads {sorted(final)!r}."
+        unexpected = final - (set(revisions) - set(downgraded))
+        assert not unexpected, f"After full downgrade expected base, got heads {sorted(unexpected)!r}."

@@ -162,7 +162,7 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 |---|---|
 | `MigrationTestBase` | the three mixins, plus `migration_diff_ignore_tables: ClassVar[list[str]] = []` |
 | `MigrationSchemaMixin` | the `isolated_migration_schema` fixture and `migration_isolation: ClassVar[Literal["schema", "database"]] = "schema"` |
-| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_diff_use_env_options: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"` and `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` |
+| `MigrationConsistencyMixin` | `test_stairway_upgrade_downgrade`, `test_migrations_up_to_date`, `test_check_constraints_match`, `test_enum_values_match`, `test_single_head_revision`, `test_downgrade_all_the_way`, `migration_diff_compare_server_default: ClassVar[bool] = False`, `migration_diff_use_env_options: ClassVar[bool] = False`, `migration_transaction_mode: ClassVar[Literal["outer", "alembic"]] = "outer"`, `migration_search_path_extra: ClassVar[tuple[str, ...]] = ()` and `migration_stairway_from: ClassVar[str | None] = None` |
 | `MigrationNamingMixin` | `test_naming_conventions`, the ten `allowed_*` class attributes and the rule resolution, and `migration_transaction_mode` and `migration_search_path_extra` as above |
 | `MigrationDiff` | type alias `list[tuple[MigrateOperation, ...]]` — what `compare_metadata()` returns |
 
@@ -182,12 +182,12 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 
 | Test | Requests | Asserts |
 |---|---|---|
-| `test_stairway_upgrade_downgrade` | config, engine, schema | for each revision base → head, the head included: upgrade to it, it is a current head, downgrade that revision alone (rule 6), it is no longer a head, upgrade back, the heads are the same as before the downgrade |
+| `test_stairway_upgrade_downgrade` | config, engine, schema | for each revision base → head, the head included: upgrade to it, it is a current head, downgrade that revision alone (rule 6), it is no longer a head, upgrade back, the heads are the same as before the downgrade; `migration_stairway_from` skips the ancestors of a revision |
 | `test_migrations_up_to_date` | config, engine, schema, `orm_metadata` | after a full upgrade, `compare_metadata()` against your metadata is empty once ignored tables are filtered out; server defaults take part only when `migration_diff_compare_server_default` is on, and the options of `env.py` only when `migration_diff_use_env_options` is |
 | `test_check_constraints_match` | config, engine, schema, `orm_metadata` | after a full upgrade, every named CHECK constraint in your metadata exists under the name the DDL would give it, and a table whose model names all of its check constraints has no others |
 | `test_enum_values_match` | config, engine, schema, `orm_metadata` | after a full upgrade, every native, named `Enum` column's values equal the database type's labels, in order |
 | `test_single_head_revision` | config | `ScriptDirectory.get_revisions("heads")` has exactly one entry |
-| `test_downgrade_all_the_way` | config, engine, schema | upgrade to head, then downgrade every revision alone, head → base, each one a current head when its turn comes; no heads are left at the end |
+| `test_downgrade_all_the_way` | config, engine, schema | upgrade to head, then downgrade every revision alone, head → base, each one a current head when its turn comes; no heads are left at the end, or only ancestors of `migration_stairway_from` when it is set |
 | `test_naming_conventions` | config, engine, schema, `orm_metadata` | after a full upgrade, every index, foreign key, check, unique and primary key name in the schema matches the resolved rules |
 
 The stairway and downgrade tests call `pytest.skip("No migrations found.")` when the
@@ -204,6 +204,7 @@ message — there is no custom exception for a failed check.
 | `migration_diff_use_env_options` | `False` | the diff test compares with the options `env.py` passes to `context.configure()`, rule 8 below |
 | `migration_transaction_mode` | `"outer"` | passed as `transaction_mode` to every upgrade and downgrade the six database tests run; `"alembic"` lets Alembic own the transactions, rule 4 below |
 | `migration_search_path_extra` | `()` | passed as `search_path_extra` to every upgrade and downgrade, and put on the drift test's `search_path`; `("public",)` makes extensions installed in `public` visible, rule 19 below |
+| `migration_stairway_from` | `None` | the oldest revision whose downgrade the stairway and the full downgrade test; its ancestors are only upgraded, rule 6 below |
 | `allowed_index_prefixes` | `["idx_", "uq_"]` | index names |
 | `allowed_index_suffixes` | `["_idx", "_pkey", "_key"]` | index names, one optional trailing digit tolerated (`users_pkey1`) |
 | `allowed_fk_prefixes` / `allowed_fk_suffixes` | `["fk_"]` / `["_fkey"]` | foreign key constraint names |
@@ -288,6 +289,11 @@ and `pk_constraint`.
    its parents applied. A revision beside an applied sibling branch leaves that branch
    alone. The checks compare the set of current heads, so a merged history with a single
    head passes like a linear one. Unmerged heads are `test_single_head_revision`'s job.
+   When old downgrades are known to be broken, set `migration_stairway_from` to the oldest
+   revision worth testing (an id, or `"head"` for the newest alone): both tests then only
+   upgrade its ancestors, `depends_on` included, and never downgrade them. A sibling branch
+   is not an ancestor and is still tested; name the merge to skip both sides. The skipped
+   revisions still have to upgrade from an empty schema.
 7. **The isolated schema is dropped with `CASCADE`.** Everything a migration created
    inside it is gone at the end of the test — and nothing it created outside it is cleaned
    up at all. A failed run rolls back in the default transaction mode; in `"alembic"` mode

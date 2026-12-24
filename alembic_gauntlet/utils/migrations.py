@@ -181,6 +181,18 @@ def _downgrade_target(script: ScriptDirectory, revision: str) -> str:
     return f"{revision}@-1"
 
 
+def _revisions_from(script: ScriptDirectory, revisions: list[str], start: str | None) -> list[str]:
+    # Everything but the ancestors of start, its depends_on revisions included. A revision on a
+    # sibling branch is not an ancestor and stays, so nothing beyond the older history is skipped.
+    if start is None:
+        return revisions
+    first = script.get_revision(start)
+    if first is None:
+        raise ValueError(f"migration_stairway_from must name a revision, got {start!r}.")
+    ancestors = {rev.revision for rev in script.iterate_revisions(first.revision, "base")} - {first.revision}
+    return [revision for revision in revisions if revision not in ancestors]
+
+
 def get_all_revisions(alembic_config: Config) -> list[str]:
     """Return all migration revision IDs in chronological order (base → head).
 
