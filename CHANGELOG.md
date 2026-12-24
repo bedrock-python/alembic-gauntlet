@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.5.0...alembic-gauntlet-v0.6.0) (2026-12-24)
+
+
+### Features
+
+* compare drift with the options of env.py ([#83](https://github.com/bedrock-python/alembic-gauntlet/issues/83)) ([318e4a1](https://github.com/bedrock-python/alembic-gauntlet/commit/318e4a175fa6ec66aec8cb30013881773aa33458))
+* give each migration test its own database ([#80](https://github.com/bedrock-python/alembic-gauntlet/issues/80)) ([be505ea](https://github.com/bedrock-python/alembic-gauntlet/commit/be505ead21701646e6b180df127c3c8ba4d58d54))
+* start the stairway from a given revision ([#82](https://github.com/bedrock-python/alembic-gauntlet/issues/82)) ([0983952](https://github.com/bedrock-python/alembic-gauntlet/commit/09839523e00f94cc2dc2539fa710487fbacf974d))
+
 ## [0.5.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.4.0...alembic-gauntlet-v0.5.0) (2026-12-17)
 
 
