@@ -42,6 +42,9 @@ class MigrationTestBase(
         - ``migration_search_path_extra: tuple[str, ...]``: schemas put on the ``search_path``
           after the isolated schema, such as ``("public",)`` for extensions installed there.
           Empty by default, so the isolated schema is the only one the migrations see.
+        - ``migration_stairway_from: str | None``: the oldest revision whose downgrade the
+          stairway and the full downgrade test. Its ancestors are only upgraded. ``None`` by
+          default, which tests every revision.
         - ``allowed_index_prefixes``, ``allowed_index_suffixes``, ``allowed_fk_prefixes``,
           ``allowed_fk_suffixes``, ``allowed_check_prefixes``, ``allowed_check_suffixes``,
           ``allowed_uq_prefixes``, ``allowed_uq_suffixes``, ``allowed_pk_prefixes``,
