@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.6.0...alembic-gauntlet-v0.7.0) (2026-12-29)
+
+
+### Features
+
+* support Python 3.15 ([#84](https://github.com/bedrock-python/alembic-gauntlet/issues/84)) ([fc7c1cc](https://github.com/bedrock-python/alembic-gauntlet/commit/fc7c1cc198dd2ec14c8bd2eb326a2b166d847d47))
+
 ## [0.6.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.5.0...alembic-gauntlet-v0.6.0) (2026-12-24)
 
 
