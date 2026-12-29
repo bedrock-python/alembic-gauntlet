@@ -14,7 +14,7 @@
 | Install dependencies | `uv sync --group dev` (`make install`). The `dev` group includes the `test` group (pytest-asyncio, asyncpg, testcontainers), so no extras are needed. |
 | Format | `make fmt`: `uv run ruff format .`, then `uv run ruff check --fix .` |
 | Lint and type-check | `make check`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy alembic_gauntlet` |
-| Test | `make test-unit` (`uv run pytest -m unit`), no Docker needed. `make test-integration` (`uv run pytest -m integration`) needs Docker. `make test` runs both with coverage and fails under 63%. CI runs `uv run pytest -m unit` on Python 3.10, 3.11, 3.12, 3.13 and 3.14, and the `make test` command (`uv run pytest --cov=alembic_gauntlet --cov-report=term --cov-fail-under=63 --cov-report=xml:coverage.xml`) once. |
+| Test | `make test-unit` (`uv run pytest -m unit`), no Docker needed. `make test-integration` (`uv run pytest -m integration`) needs Docker. `make test` runs both with coverage and fails under 63%. CI runs `uv run pytest -m unit` on Python 3.10, 3.11, 3.12, 3.13, 3.14 and 3.15, and the `make test` command (`uv run pytest --cov=alembic_gauntlet --cov-report=term --cov-fail-under=63 --cov-report=xml:coverage.xml`) once. |
 | Run locally | A library: nothing to run. The docs: `make docs-serve`. |
 | Stop the local run | Ctrl+C in the terminal of `make docs-serve`. |
 
@@ -39,5 +39,5 @@
 
 - Releases: release-please opens its pull request with the workflow's own token, so CI does not start on it, and the required `All checks passed` check blocks the merge. Close and reopen the release pull request to run CI, then merge it. `publish.yml` publishes to PyPI when the Release Please run on `master` succeeds and the commit carries an `alembic-gauntlet-v*` tag. Before 1.0, a breaking change bumps the minor version (`bump-minor-pre-major`).
 - Tests: `tests/conftest.py` marks every test `unit` or `integration` by its directory (`--strict-markers`). Integration tests get `migration_db_url` from `alembic_gauntlet.contrib.testcontainers` (a `postgres:17-alpine` container) and migrate the small Alembic projects in `tests/integration/sample_app*/`, which are test data. `tests/conftest.py` also sets the coverage threshold to 0 when only integration tests run, so the 63% threshold holds only on the whole suite, which `make test` and CI run.
-- There is no `.python-version`: uv uses the newest Python it finds, which can be newer than CI's 3.10–3.14 matrix.
+- There is no `.python-version`: uv uses the newest Python it finds, which can be newer than CI's 3.10–3.15 matrix.
 - Code style (CONTRIBUTING.md): type hints on every function, tests included; Google-style docstrings on the public API only; lines up to 120 characters; double quotes; comments only for a non-obvious why.
