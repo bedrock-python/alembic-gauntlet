@@ -51,12 +51,17 @@ async def test__stairway__alembic_mode__passes_mode_to_every_run(monkeypatch: py
     async def fake_heads(*args: Any, **kwargs: Any) -> set[str]:
         return set(heads)
 
+    async def fake_version_table(*args: Any, transaction_mode: str, **kwargs: Any) -> str:
+        modes.append(transaction_mode)
+        return "alembic_version"
+
     monkeypatch.setattr(consistency_mixin, "get_all_revisions", lambda _config: ["0001", "0002"])
     monkeypatch.setattr(consistency_mixin, "ScriptDirectory", SimpleNamespace(from_config=lambda _config: None))
     monkeypatch.setattr(consistency_mixin, "_downgrade_target", lambda _script, revision: f"{revision}@-1")
     monkeypatch.setattr(consistency_mixin, "run_alembic_upgrade", fake_upgrade)
     monkeypatch.setattr(consistency_mixin, "run_alembic_downgrade", fake_downgrade)
     monkeypatch.setattr(consistency_mixin, "_get_current_heads", fake_heads)
+    monkeypatch.setattr(consistency_mixin, "_read_version_table", fake_version_table)
 
     class TestMigrations(MigrationTestBase):
         migration_transaction_mode = "alembic"
@@ -67,4 +72,4 @@ async def test__stairway__alembic_mode__passes_mode_to_every_run(monkeypatch: py
     await TestMigrations().test_stairway_upgrade_downgrade(Config(), engine, "test_mig_x")
 
     # Assert
-    assert modes == ["alembic"] * 6
+    assert modes == ["alembic"] * 7
