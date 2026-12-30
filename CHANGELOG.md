@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.7.0...alembic-gauntlet-v0.8.0) (2026-12-30)
+
+
+### Features
+
+* run the tests on a sync driver such as psycopg2 ([#87](https://github.com/bedrock-python/alembic-gauntlet/issues/87)) ([c3be774](https://github.com/bedrock-python/alembic-gauntlet/commit/c3be77487f80992383df614a43f52370e9df543e))
+
 ## [0.7.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.6.0...alembic-gauntlet-v0.7.0) (2026-12-29)
 
 
