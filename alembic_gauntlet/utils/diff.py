@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -125,6 +126,8 @@ def compare_check_constraints(
     declares an unnamed check constraint, which carries whatever name PostgreSQL gave
     it. Unnamed constraints are never compared.
 
+    A table with a ``schema`` of its own is looked up there when ``schema`` does not have it.
+
     Args:
         sync_conn: Synchronous SQLAlchemy connection.
         metadata: SQLAlchemy ``MetaData`` of the ORM models.
@@ -135,25 +138,33 @@ def compare_check_constraints(
         One line per difference; empty when the constraints match.
     """
     inspector = inspect(sync_conn)
+    isolated_tables = set(inspector.get_table_names(schema=schema))
+    name_counts = Counter(table.name for table in metadata.sorted_tables)
     differences: list[str] = []
     for table in metadata.sorted_tables:
         if table.name in ignore_tables:
             continue
+        table_schema, label = schema, table.name
+        # MetaData(schema=...) over migrations that name no schema puts the table in the isolated
+        # one. Two models of one name are different tables, each in the schema it names.
+        if table.schema is not None and (table.name not in isolated_tables or name_counts[table.name] > 1):
+            table_schema, label = table.schema, table.fullname
         names = {
             _get_constraint_final_name(constraint, sync_conn.dialect)
             for constraint in table.constraints
             if isinstance(constraint, CheckConstraint)
         }
         expected = {name for name in names if name}
-        actual = {name for c in inspector.get_check_constraints(table.name, schema=schema) if (name := c["name"])}
+        constraints = inspector.get_check_constraints(table.name, schema=table_schema)
+        actual = {name for c in constraints if (name := c["name"])}
         for name in sorted(expected - actual):
             differences.append(
-                f"Check constraint '{name}' on table '{table.name}' is in the models but not in the database."
+                f"Check constraint '{name}' on table '{label}' is in the models but not in the database."
             )
         if None not in names:
             for name in sorted(actual - expected):
                 differences.append(
-                    f"Check constraint '{name}' on table '{table.name}' is in the database but not in the models."
+                    f"Check constraint '{name}' on table '{label}' is in the database but not in the models."
                 )
     return differences
 

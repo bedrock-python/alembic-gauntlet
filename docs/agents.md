@@ -331,7 +331,10 @@ and `pk_constraint`.
     `amount > 0` as `(amount > (0)::numeric)`. An unnamed metadata constraint is skipped,
     and on its table the test also stops reporting database constraints the models lack,
     because PostgreSQL gave the unnamed one a name of its own. Name every check constraint;
-    a `ck` template with `%(constraint_name)s` enforces that. Alembic's own name-based
+    a `ck` template with `%(constraint_name)s` enforces that. A table is looked up in the
+    isolated schema first and then in its own `schema=`, so models that name a schema work
+    whether or not the migrations name it too; when two models share a table name, each is
+    looked up in the schema it names. Alembic's own name-based
     detection is a plugin that was on by default in 1.19.0 and 1.19.1 and is opt-in from
     1.19.2; this test does not use it, and on those two versions the diff test reports
     named CHECK constraints as well.
