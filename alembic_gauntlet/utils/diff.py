@@ -18,7 +18,7 @@ from alembic_gauntlet.utils.migrations import _SCHEMA_PREFIX, _run_command, _Tra
 if TYPE_CHECKING:
     from alembic.config import Config
     from sqlalchemy import MetaData
-    from sqlalchemy.engine import Connection
+    from sqlalchemy.engine import Connection, Engine
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 DEFAULT_IGNORE_TABLES: frozenset[str] = frozenset({"alembic_version"})
@@ -70,7 +70,7 @@ def _compare_to_metadata(
 
 
 async def _compare_through_env(
-    engine: AsyncEngine,
+    engine: AsyncEngine | Engine,
     alembic_config: Config,
     metadata: MetaData,
     schema: str,

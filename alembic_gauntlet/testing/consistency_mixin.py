@@ -17,6 +17,7 @@ from alembic_gauntlet.utils.diff import (
     compare_enums,
     is_ignored_diff_item,
 )
+from alembic_gauntlet.utils.engine import _run_on_connection
 from alembic_gauntlet.utils.migrations import (
     _downgrade_target,
     _format_search_path,
@@ -32,7 +33,7 @@ from alembic_gauntlet.utils.validation import validate_schema_name
 if TYPE_CHECKING:
     from alembic.config import Config
     from sqlalchemy import MetaData
-    from sqlalchemy.engine import Connection
+    from sqlalchemy.engine import Connection, Engine
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 # Type alias for the list returned by compare_metadata().
@@ -75,7 +76,7 @@ class MigrationConsistencyMixin:
     async def test_stairway_upgrade_downgrade(
         self,
         alembic_config: Config,
-        migration_engine: AsyncEngine,
+        migration_engine: AsyncEngine | Engine,
         isolated_migration_schema: str,
     ) -> None:
         """Verify every migration can be applied and rolled back individually (stairway test).
@@ -139,7 +140,7 @@ class MigrationConsistencyMixin:
     async def test_migrations_up_to_date(
         self,
         alembic_config: Config,
-        migration_engine: AsyncEngine,
+        migration_engine: AsyncEngine | Engine,
         isolated_migration_schema: str,
         orm_metadata: MetaData,
     ) -> None:
@@ -175,8 +176,7 @@ class MigrationConsistencyMixin:
                 compare_server_default=self.migration_diff_compare_server_default,
             )
         else:
-            async with migration_engine.connect() as conn:
-                found = await conn.run_sync(_run_check)
+            found = await _run_on_connection(migration_engine, _run_check)
         diff = [d for d in found if not is_ignored_diff_item(d, ignore_tables)]
 
         assert not diff, (
@@ -187,7 +187,7 @@ class MigrationConsistencyMixin:
     async def test_check_constraints_match(
         self,
         alembic_config: Config,
-        migration_engine: AsyncEngine,
+        migration_engine: AsyncEngine | Engine,
         isolated_migration_schema: str,
         orm_metadata: MetaData,
     ) -> None:
@@ -205,17 +205,17 @@ class MigrationConsistencyMixin:
         )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
-        async with migration_engine.connect() as conn:
-            differences = await conn.run_sync(
-                lambda sc: compare_check_constraints(sc, orm_metadata, isolated_migration_schema, ignore_tables)
-            )
+        differences = await _run_on_connection(
+            migration_engine,
+            lambda conn: compare_check_constraints(conn, orm_metadata, isolated_migration_schema, ignore_tables),
+        )
 
         assert not differences, "CHECK constraints are out of sync with ORM models:\n" + "\n".join(differences)
 
     async def test_enum_values_match(
         self,
         alembic_config: Config,
-        migration_engine: AsyncEngine,
+        migration_engine: AsyncEngine | Engine,
         isolated_migration_schema: str,
         orm_metadata: MetaData,
     ) -> None:
@@ -233,10 +233,9 @@ class MigrationConsistencyMixin:
         )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
-        async with migration_engine.connect() as conn:
-            differences = await conn.run_sync(
-                lambda sc: compare_enums(sc, orm_metadata, isolated_migration_schema, ignore_tables)
-            )
+        differences = await _run_on_connection(
+            migration_engine, lambda conn: compare_enums(conn, orm_metadata, isolated_migration_schema, ignore_tables)
+        )
 
         assert not differences, "Enum values are out of sync with ORM models:\n" + "\n".join(differences)
 
@@ -251,7 +250,7 @@ class MigrationConsistencyMixin:
     async def test_downgrade_all_the_way(
         self,
         alembic_config: Config,
-        migration_engine: AsyncEngine,
+        migration_engine: AsyncEngine | Engine,
         isolated_migration_schema: str,
     ) -> None:
         """Verify all migrations can be downgraded to base one by one.

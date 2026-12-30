@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.engine import Engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from alembic_gauntlet.utils.engine import _open_engine
 from alembic_gauntlet.utils.migrations import create_isolated_migration_database
 
 
@@ -59,8 +60,11 @@ async def isolated_migration_db_url(request: pytest.FixtureRequest, migration_db
 
 
 @pytest.fixture
-async def migration_engine(isolated_migration_db_url: str) -> AsyncGenerator[AsyncEngine, None]:
-    """Async engine with :class:`~sqlalchemy.pool.NullPool` for migration tests.
+async def migration_engine(isolated_migration_db_url: str) -> AsyncGenerator[AsyncEngine | Engine, None]:
+    """Engine with :class:`~sqlalchemy.pool.NullPool` for migration tests.
+
+    An ``AsyncEngine``, or a plain ``Engine`` when the driver in the URL has no async mode, such as
+    psycopg2.
 
     NullPool prevents connection reuse between tests, which is important for
     schema isolation when running tests in parallel.
@@ -68,8 +72,5 @@ async def migration_engine(isolated_migration_db_url: str) -> AsyncGenerator[Asy
     Requires the ``migration_db_url`` fixture to be provided. Connects to the test's own database
     when the test class sets ``migration_isolation = "database"``.
     """
-    engine = create_async_engine(isolated_migration_db_url, echo=False, poolclass=NullPool)
-    try:
+    async with _open_engine(isolated_migration_db_url) as engine:
         yield engine
-    finally:
-        await engine.dispose()

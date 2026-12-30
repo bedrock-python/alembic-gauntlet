@@ -11,11 +11,11 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
-from sqlalchemy.engine import Connection, make_url
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.engine import Connection, Engine, make_url
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from alembic_gauntlet.utils.engine import _open_engine, _run_on_connection
 from alembic_gauntlet.utils.validation import validate_schema_name
 
 _TransactionMode = Literal["outer", "alembic"]
@@ -23,7 +23,7 @@ _SCHEMA_PREFIX = "test_mig_"
 
 
 async def run_alembic_upgrade(
-    engine: AsyncEngine,
+    engine: AsyncEngine | Engine,
     alembic_config: Config,
     target_schema: str = "public",
     revision: str = "head",
@@ -34,7 +34,7 @@ async def run_alembic_upgrade(
     """Run ``alembic upgrade`` programmatically without spawning a subprocess.
 
     Args:
-        engine: Async SQLAlchemy engine.
+        engine: SQLAlchemy engine, async or sync.
         alembic_config: Alembic config object (typically from ``alembic.ini``).
         target_schema: PostgreSQL schema to run migrations in. Defaults to ``"public"``.
         revision: Target revision identifier. Defaults to ``"head"``.
@@ -52,7 +52,7 @@ async def run_alembic_upgrade(
 
 
 async def run_alembic_downgrade(
-    engine: AsyncEngine,
+    engine: AsyncEngine | Engine,
     alembic_config: Config,
     target_schema: str = "public",
     revision: str = "base",
@@ -63,7 +63,7 @@ async def run_alembic_downgrade(
     """Run ``alembic downgrade`` programmatically without spawning a subprocess.
 
     Args:
-        engine: Async SQLAlchemy engine.
+        engine: SQLAlchemy engine, async or sync.
         alembic_config: Alembic config object.
         target_schema: PostgreSQL schema to run migrations in. Defaults to ``"public"``.
         revision: Target revision identifier. Defaults to ``"base"``.
@@ -78,7 +78,7 @@ async def run_alembic_downgrade(
 
 async def _run_command(
     alembic_command: Callable[[Config, str], None],
-    engine: AsyncEngine,
+    engine: AsyncEngine | Engine,
     alembic_config: Config,
     target_schema: str,
     revision: str,
@@ -113,17 +113,17 @@ async def _run_command(
             # do, or the whole run when env.py began the transaction before configure().
             sync_conn.commit()
 
-    if transaction_mode == "outer":
-        async with engine.begin() as conn:
-            await conn.run_sync(_run)
-        return
-
-    async with engine.connect() as conn:
+    def _run_and_invalidate(sync_conn: Connection) -> None:
         try:
-            await conn.run_sync(_run)
+            _run(sync_conn)
         finally:
             # The session-level search_path must not reach a pool with this connection.
-            await conn.invalidate()
+            sync_conn.invalidate()
+
+    if transaction_mode == "outer":
+        await _run_on_connection(engine, _run, begin=True)
+    else:
+        await _run_on_connection(engine, _run_and_invalidate)
 
 
 def _search_path_extra(search_path_extra: Sequence[str]) -> tuple[str, ...]:
@@ -137,13 +137,13 @@ def _format_search_path(target_schema: str, search_path_extra: Sequence[str]) ->
 
 
 async def get_current_revision(
-    engine: AsyncEngine,
+    engine: AsyncEngine | Engine,
     target_schema: str = "public",
 ) -> str | None:
     """Return the current Alembic revision for the given schema, or ``None`` if at base.
 
     Args:
-        engine: Async SQLAlchemy engine.
+        engine: SQLAlchemy engine, async or sync.
         target_schema: PostgreSQL schema to inspect. Defaults to ``"public"``.
     """
 
@@ -155,18 +155,16 @@ async def get_current_revision(
         )
         return ctx.get_current_revision()  # type: ignore[no-any-return]
 
-    async with engine.connect() as conn:
-        return await conn.run_sync(_get_rev)
+    return await _run_on_connection(engine, _get_rev)
 
 
-async def _get_current_heads(engine: AsyncEngine, target_schema: str) -> set[str]:
+async def _get_current_heads(engine: AsyncEngine | Engine, target_schema: str) -> set[str]:
     def _get_heads(sync_conn: Connection) -> set[str]:
         validate_schema_name(target_schema, sync_conn)
         ctx = MigrationContext.configure(sync_conn, opts={"version_table_schema": target_schema})
         return set(ctx.get_current_heads())
 
-    async with engine.connect() as conn:
-        return await conn.run_sync(_get_heads)
+    return await _run_on_connection(engine, _get_heads)
 
 
 def _downgrade_target(script: ScriptDirectory, revision: str) -> str:
@@ -215,7 +213,7 @@ async def create_isolated_migration_schema(
     Schema name format: ``test_mig_{8-char hex}``.
 
     Args:
-        migration_db_url: Async DSN for the test database.
+        migration_db_url: DSN of the test database, with an async or a sync driver.
 
     Yields:
         The name of the freshly created schema.
@@ -223,19 +221,13 @@ async def create_isolated_migration_schema(
     schema = f"{_SCHEMA_PREFIX}{uuid.uuid4().hex[:8]}"
     validate_schema_name(schema)
 
-    engine = create_async_engine(migration_db_url, echo=False, poolclass=NullPool)
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(CreateSchema(schema))
-            await conn.commit()
-
-        yield schema
-
-    finally:
-        async with engine.connect() as conn:
-            await conn.execute(DropSchema(schema, cascade=True, if_exists=True))
-            await conn.commit()
-        await engine.dispose()
+    async with _open_engine(migration_db_url) as engine:
+        try:
+            await _run_on_connection(engine, lambda conn: conn.execute(CreateSchema(schema)), begin=True)
+            yield schema
+        finally:
+            drop = DropSchema(schema, cascade=True, if_exists=True)
+            await _run_on_connection(engine, lambda conn: conn.execute(drop), begin=True)
 
 
 async def create_isolated_migration_database(
@@ -250,7 +242,7 @@ async def create_isolated_migration_database(
     Database name format: ``test_mig_{8-char hex}``.
 
     Args:
-        migration_db_url: Async DSN for the test database.
+        migration_db_url: DSN of the test database, with an async or a sync driver.
 
     Yields:
         ``migration_db_url`` with the name of the freshly created database.
@@ -259,14 +251,10 @@ async def create_isolated_migration_database(
     database = f"test_mig_{uuid.uuid4().hex[:8]}"
 
     # CREATE DATABASE and DROP DATABASE cannot run inside a transaction.
-    engine = create_async_engine(url, echo=False, poolclass=NullPool, isolation_level="AUTOCOMMIT")
-    try:
-        async with engine.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE "{database}"'))
+    async with _open_engine(url, isolation_level="AUTOCOMMIT") as engine:
+        await _run_on_connection(engine, lambda conn: conn.execute(text(f'CREATE DATABASE "{database}"')))
         try:
             yield url.set(database=database).render_as_string(hide_password=False)
         finally:
-            async with engine.connect() as conn:
-                await conn.execute(text(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)'))
-    finally:
-        await engine.dispose()
+            drop = text(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+            await _run_on_connection(engine, lambda conn: conn.execute(drop))

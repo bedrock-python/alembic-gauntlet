@@ -97,6 +97,24 @@ else:
         asyncio.run(run_migrations_online())
 ```
 
+### With a sync driver
+
+The connection the tests inject is a sync `Connection` with every driver, so
+`do_run_migrations` stays as it is. Only the part that `alembic upgrade` runs changes when the
+project uses psycopg2:
+
+```python
+def run_migrations_online() -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    engine = create_engine(config.get_main_option("sqlalchemy.url"), poolclass=NullPool)
+    with engine.connect() as conn:
+        do_run_migrations(conn)
+```
+
+Call it as `run_migrations_online()` at the bottom of the file, without `asyncio.run`.
+
 ## The version table in public
 
 Pass `None`, not `"public"`, when migrations run in the default schema. Autogenerate

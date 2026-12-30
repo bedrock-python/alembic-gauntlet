@@ -171,7 +171,8 @@ class TestWithContainer(MigrationTestBase):
 
 That's it! The container is automatically:
 - Started on first use, once per test session
-- Configured with correct credentials, with the URL rewritten to `postgresql+asyncpg://`
+- Configured with correct credentials, with the first driver installed of `asyncpg`,
+  `psycopg` and `psycopg2` in the URL
 - Stopped at the end of the session
 
 ### Custom container configuration

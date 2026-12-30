@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from alembic_gauntlet.utils.convention import rules_from_metadata
+from alembic_gauntlet.utils.engine import _run_on_connection
 from alembic_gauntlet.utils.migrations import _TransactionMode, run_alembic_upgrade
 from alembic_gauntlet.utils.naming import fetch_table_naming_results, validate_naming_results
 
 if TYPE_CHECKING:
     from alembic.config import Config
     from sqlalchemy import MetaData
+    from sqlalchemy.engine import Engine
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 _UNSET: object = object()
@@ -110,7 +112,7 @@ class MigrationNamingMixin:
     async def test_naming_conventions(
         self,
         alembic_config: Config,
-        migration_engine: AsyncEngine,
+        migration_engine: AsyncEngine | Engine,
         isolated_migration_schema: str,
         orm_metadata: MetaData,
     ) -> None:
@@ -127,8 +129,9 @@ class MigrationNamingMixin:
             search_path_extra=self.migration_search_path_extra,
         )
 
-        async with migration_engine.connect() as conn:
-            results = await conn.run_sync(lambda sc: fetch_table_naming_results(sc, schema=isolated_migration_schema))
+        results = await _run_on_connection(
+            migration_engine, lambda conn: fetch_table_naming_results(conn, schema=isolated_migration_schema)
+        )
 
         ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
         filtered = {t: r for t, r in results.items() if t not in ignore_tables}

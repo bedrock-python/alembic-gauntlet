@@ -36,7 +36,7 @@ asyncio_default_fixture_loop_scope = "function"
 pip install "alembic-gauntlet[testcontainers]"  # Auto-managed PostgreSQL container
 ```
 
-**Requirements:** Python 3.10+, PostgreSQL, and an async driver such as `asyncpg`
+**Requirements:** Python 3.10+, PostgreSQL, and a driver for it: `asyncpg`, `psycopg` or `psycopg2`
 
 ## Quick example
 

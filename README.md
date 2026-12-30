@@ -34,7 +34,7 @@ errors out instead of running. It also has to be in auto mode:
 asyncio_mode = "auto"
 ```
 
-**Requirements:** Python 3.10+, PostgreSQL, and an async driver such as `asyncpg`
+**Requirements:** Python 3.10+, PostgreSQL, and a driver for it: `asyncpg`, `psycopg` or `psycopg2`
 
 ## Quick start
 
