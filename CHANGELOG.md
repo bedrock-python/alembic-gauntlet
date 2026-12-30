@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.1](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.8.0...alembic-gauntlet-v0.8.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* an env.py with its own version_table no longer fails four tests ([#89](https://github.com/bedrock-python/alembic-gauntlet/issues/89)) ([af7df8c](https://github.com/bedrock-python/alembic-gauntlet/commit/af7df8cd484483761acd5416a2b06937925d703a))
+* the CHECK constraint test finds tables that name their own schema ([#90](https://github.com/bedrock-python/alembic-gauntlet/issues/90)) ([5f1f1e1](https://github.com/bedrock-python/alembic-gauntlet/commit/5f1f1e18926ec8962a79380db2df596aca15a5ed))
+
 ## [0.8.0](https://github.com/bedrock-python/alembic-gauntlet/compare/alembic-gauntlet-v0.7.0...alembic-gauntlet-v0.8.0) (2026-12-30)
 
 
