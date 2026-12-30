@@ -136,6 +136,16 @@ context.configure(connection=connection, target_metadata=target_metadata,
 
 The tests are not affected: alembic-gauntlet always injects a `test_mig_*` schema.
 
+## A version table with another name
+
+Pass `version_table="app_versions"` to `context.configure()` as usual. The tests read the name
+from `env.py`, so there is nothing to set on the test class. In a test of your own, tell
+`get_current_revision` about it:
+
+```python
+await get_current_revision(engine, target_schema=schema, version_table="app_versions")
+```
+
 ## Critical: SET LOCAL, not SET
 
 !!! danger "Never use plain `SET search_path` in migrations"

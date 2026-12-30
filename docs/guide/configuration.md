@@ -193,10 +193,10 @@ from typing import ClassVar
 
 
 class TestMyMigrations(MigrationTestBase):
-    migration_diff_ignore_tables: ClassVar[list[str]] = ["alembic_version", "events_default"]
+    migration_diff_ignore_tables: ClassVar[list[str]] = ["events_default"]
 ```
 
-**Default**: `["alembic_version"]`
+**Default**: `[]`. Alembic's version table is always left out, under the name `env.py` gives it.
 
 **Use cases**:
 - Partitioned tables not managed by Alembic

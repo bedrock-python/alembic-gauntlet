@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from alembic_gauntlet.utils.convention import rules_from_metadata
 from alembic_gauntlet.utils.engine import _run_on_connection
-from alembic_gauntlet.utils.migrations import _TransactionMode, run_alembic_upgrade
+from alembic_gauntlet.utils.migrations import _read_version_table, _TransactionMode, run_alembic_upgrade
 from alembic_gauntlet.utils.naming import fetch_table_naming_results, validate_naming_results
 
 if TYPE_CHECKING:
@@ -133,7 +133,14 @@ class MigrationNamingMixin:
             migration_engine, lambda conn: fetch_table_naming_results(conn, schema=isolated_migration_schema)
         )
 
-        ignore_tables = frozenset(getattr(self, "migration_diff_ignore_tables", ()))
+        version_table = await _read_version_table(
+            migration_engine,
+            alembic_config,
+            isolated_migration_schema,
+            transaction_mode=self.migration_transaction_mode,
+            search_path_extra=self.migration_search_path_extra,
+        )
+        ignore_tables = {version_table, *getattr(self, "migration_diff_ignore_tables", ())}
         filtered = {t: r for t, r in results.items() if t not in ignore_tables}
 
         rules = self._resolve_naming_rules(orm_metadata)

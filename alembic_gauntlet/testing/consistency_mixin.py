@@ -22,6 +22,7 @@ from alembic_gauntlet.utils.migrations import (
     _downgrade_target,
     _format_search_path,
     _get_current_heads,
+    _read_version_table,
     _revisions_from,
     _TransactionMode,
     get_all_revisions,
@@ -97,6 +98,13 @@ class MigrationConsistencyMixin:
             pytest.skip("No migrations found.")
         script = ScriptDirectory.from_config(alembic_config)
         mode = self.migration_transaction_mode
+        version_table = await _read_version_table(
+            migration_engine,
+            alembic_config,
+            isolated_migration_schema,
+            transaction_mode=mode,
+            search_path_extra=self.migration_search_path_extra,
+        )
 
         for revision in _revisions_from(script, revisions, self.migration_stairway_from):
             await run_alembic_upgrade(
@@ -107,7 +115,7 @@ class MigrationConsistencyMixin:
                 transaction_mode=mode,
                 search_path_extra=self.migration_search_path_extra,
             )
-            heads = await _get_current_heads(migration_engine, isolated_migration_schema)
+            heads = await _get_current_heads(migration_engine, isolated_migration_schema, version_table)
             assert revision in heads, f"After upgrade to {revision!r}, got heads {sorted(heads)!r}."
 
             target = _downgrade_target(script, revision)
@@ -119,7 +127,7 @@ class MigrationConsistencyMixin:
                 transaction_mode=mode,
                 search_path_extra=self.migration_search_path_extra,
             )
-            heads_after = await _get_current_heads(migration_engine, isolated_migration_schema)
+            heads_after = await _get_current_heads(migration_engine, isolated_migration_schema, version_table)
             assert revision not in heads_after, (
                 f"After downgrade from {revision!r} to {target!r}, it is still a head: {sorted(heads_after)!r}."
             )
@@ -132,7 +140,7 @@ class MigrationConsistencyMixin:
                 transaction_mode=mode,
                 search_path_extra=self.migration_search_path_extra,
             )
-            heads_again = await _get_current_heads(migration_engine, isolated_migration_schema)
+            heads_again = await _get_current_heads(migration_engine, isolated_migration_schema, version_table)
             assert heads_again == heads, (
                 f"After upgrading back to {revision!r}, expected heads {sorted(heads)!r}, got {sorted(heads_again)!r}."
             )
@@ -177,6 +185,14 @@ class MigrationConsistencyMixin:
             )
         else:
             found = await _run_on_connection(migration_engine, _run_check)
+            version_table = await _read_version_table(
+                migration_engine,
+                alembic_config,
+                isolated_migration_schema,
+                transaction_mode=self.migration_transaction_mode,
+                search_path_extra=self.migration_search_path_extra,
+            )
+            ignore_tables |= {version_table}
         diff = [d for d in found if not is_ignored_diff_item(d, ignore_tables)]
 
         assert not diff, (
@@ -273,9 +289,16 @@ class MigrationConsistencyMixin:
             pytest.skip("No migrations found.")
         script = ScriptDirectory.from_config(alembic_config)
         downgraded = _revisions_from(script, revisions, self.migration_stairway_from)
+        version_table = await _read_version_table(
+            migration_engine,
+            alembic_config,
+            isolated_migration_schema,
+            transaction_mode=mode,
+            search_path_extra=self.migration_search_path_extra,
+        )
 
         for revision in reversed(downgraded):
-            heads = await _get_current_heads(migration_engine, isolated_migration_schema)
+            heads = await _get_current_heads(migration_engine, isolated_migration_schema, version_table)
             assert revision in heads, f"Expected {revision!r} among the current heads, got {sorted(heads)!r}."
 
             await run_alembic_downgrade(
@@ -287,6 +310,6 @@ class MigrationConsistencyMixin:
                 search_path_extra=self.migration_search_path_extra,
             )
 
-        final = await _get_current_heads(migration_engine, isolated_migration_schema)
+        final = await _get_current_heads(migration_engine, isolated_migration_schema, version_table)
         unexpected = final - (set(revisions) - set(downgraded))
         assert not unexpected, f"After full downgrade expected base, got heads {sorted(unexpected)!r}."
