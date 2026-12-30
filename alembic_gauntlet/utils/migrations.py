@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncGenerator, Callable, Sequence
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.environment import EnvironmentContext
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
@@ -20,6 +21,7 @@ from alembic_gauntlet.utils.validation import validate_schema_name
 
 _TransactionMode = Literal["outer", "alembic"]
 _SCHEMA_PREFIX = "test_mig_"
+_DEFAULT_VERSION_TABLE = "alembic_version"
 
 
 async def run_alembic_upgrade(
@@ -126,6 +128,49 @@ async def _run_command(
         await _run_on_connection(engine, _run_and_invalidate)
 
 
+async def _run_through_env(
+    fn: Callable[[MigrationContext], None],
+    engine: AsyncEngine | Engine,
+    alembic_config: Config,
+    target_schema: str,
+    *,
+    transaction_mode: _TransactionMode,
+    search_path_extra: Sequence[str],
+) -> None:
+    # Runs env.py the way "alembic check" does, with fn in place of the migrations.
+    def _call(_heads: Any, context: MigrationContext) -> list[Any]:
+        fn(context)
+        return []
+
+    def _run_env(config: Config, revision: str) -> None:
+        script = ScriptDirectory.from_config(config)
+        with EnvironmentContext(config, script, fn=_call, destination_rev=revision, dont_mutate=True):
+            script.run_env()
+
+    await _run_command(_run_env, engine, alembic_config, target_schema, "head", transaction_mode, search_path_extra)
+
+
+async def _read_version_table(
+    engine: AsyncEngine | Engine,
+    alembic_config: Config,
+    target_schema: str,
+    *,
+    transaction_mode: _TransactionMode,
+    search_path_extra: Sequence[str],
+) -> str:
+    # The version_table env.py passes to context.configure().
+    names: list[str] = []
+    await _run_through_env(
+        lambda context: names.append(context.version_table),
+        engine,
+        alembic_config,
+        target_schema,
+        transaction_mode=transaction_mode,
+        search_path_extra=search_path_extra,
+    )
+    return names[0] if names else _DEFAULT_VERSION_TABLE
+
+
 def _search_path_extra(search_path_extra: Sequence[str]) -> tuple[str, ...]:
     if isinstance(search_path_extra, str):
         raise TypeError(f"search_path_extra must be a sequence of schema names, got the string {search_path_extra!r}.")
@@ -139,29 +184,35 @@ def _format_search_path(target_schema: str, search_path_extra: Sequence[str]) ->
 async def get_current_revision(
     engine: AsyncEngine | Engine,
     target_schema: str = "public",
+    *,
+    version_table: str = _DEFAULT_VERSION_TABLE,
 ) -> str | None:
     """Return the current Alembic revision for the given schema, or ``None`` if at base.
 
     Args:
         engine: SQLAlchemy engine, async or sync.
         target_schema: PostgreSQL schema to inspect. Defaults to ``"public"``.
+        version_table: Name of Alembic's version table, when ``env.py`` passes its own
+            ``version_table`` to ``context.configure()``. Defaults to ``"alembic_version"``.
     """
 
     def _get_rev(sync_conn: Connection) -> str | None:
         validate_schema_name(target_schema, sync_conn)
         ctx = MigrationContext.configure(
             sync_conn,
-            opts={"version_table_schema": target_schema},
+            opts={"version_table": version_table, "version_table_schema": target_schema},
         )
         return ctx.get_current_revision()  # type: ignore[no-any-return]
 
     return await _run_on_connection(engine, _get_rev)
 
 
-async def _get_current_heads(engine: AsyncEngine | Engine, target_schema: str) -> set[str]:
+async def _get_current_heads(engine: AsyncEngine | Engine, target_schema: str, version_table: str) -> set[str]:
     def _get_heads(sync_conn: Connection) -> set[str]:
         validate_schema_name(target_schema, sync_conn)
-        ctx = MigrationContext.configure(sync_conn, opts={"version_table_schema": target_schema})
+        ctx = MigrationContext.configure(
+            sync_conn, opts={"version_table": version_table, "version_table_schema": target_schema}
+        )
         return set(ctx.get_current_heads())
 
     return await _run_on_connection(engine, _get_heads)

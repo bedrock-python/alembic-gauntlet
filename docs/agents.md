@@ -144,7 +144,7 @@ base class.
 | `MigrationTestBase` | class | the base class carrying all seven tests |
 | `run_alembic_upgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="head", *, transaction_mode="outer", search_path_extra=()) -> None` |
 | `run_alembic_downgrade` | coroutine | `(engine, alembic_config, target_schema="public", revision="base", *, transaction_mode="outer", search_path_extra=()) -> None` |
-| `get_current_revision` | coroutine | `(engine, target_schema="public") -> str | None` — `None` means base |
+| `get_current_revision` | coroutine | `(engine, target_schema="public", *, version_table="alembic_version") -> str | None` — `None` means base |
 | `get_all_revisions` | **sync** | `(alembic_config) -> list[str]`, base → head |
 | `create_isolated_migration_schema` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, one schema, dropped on close |
 | `create_isolated_migration_database` | **async generator** | `(migration_db_url) -> AsyncGenerator[str, None]`, the URL of one empty database, dropped on close |
@@ -200,7 +200,7 @@ message — there is no custom exception for a failed check.
 | Attribute | Default | Effect |
 |---|---|---|
 | `migration_isolation` | `"schema"` | `"database"` gives each test a database and migrates `public` there, for histories that name `public`; rule 20 below |
-| `migration_diff_ignore_tables` | `[]` | added to `DEFAULT_IGNORE_TABLES` (`{"alembic_version"}`) for the diff test, and drops those tables from the check constraint, enum and naming tests |
+| `migration_diff_ignore_tables` | `[]` | added to `DEFAULT_IGNORE_TABLES` (`{"alembic_version"}`) and the `version_table` of `env.py` for the diff test, and drops those tables from the check constraint, enum and naming tests |
 | `migration_diff_compare_server_default` | `False` | passes `compare_server_default` to Alembic in the diff test; rule 9 below says what agrees and what is reported |
 | `migration_diff_use_env_options` | `False` | the diff test compares with the options `env.py` passes to `context.configure()`, rule 8 below |
 | `migration_transaction_mode` | `"outer"` | passed as `transaction_mode` to every upgrade and downgrade the six database tests run; `"alembic"` lets Alembic own the transactions, rule 4 below |
@@ -262,7 +262,9 @@ and `pk_constraint`.
    `config.attributes["target_schema"]`, followed by `config.attributes["search_path_extra"]`. Ignore any of them and the tests pass while migrating
    `public` on a connection nobody rolls back. Outside the tests, where the schema is
    `public`, pass `version_table_schema=None`: an explicit `"public"` makes
-   `alembic revision --autogenerate` propose `op.drop_table('alembic_version')`. Use `SET LOCAL`, never plain `SET` — plain
+   `alembic revision --autogenerate` propose `op.drop_table('alembic_version')`. A
+   `version_table` of your own needs no setting: the tests run `env.py` once more, with no
+   migrations, to read it. Only `get_current_revision` has to be told, with `version_table=`. Use `SET LOCAL`, never plain `SET` — plain
    `SET` outlives the transaction and follows the connection back into the pool. In
    `"alembic"` transaction mode the runner sets the `search_path` itself and `env.py` must
    not; see rule 4.
