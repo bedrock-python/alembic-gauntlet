@@ -9,10 +9,10 @@
 | Package | `alembic-gauntlet` on PyPI, import root `alembic_gauntlet` |
 | Requires | Python 3.10+, PostgreSQL, SQLAlchemy 2, Alembic 1.8+, pytest 7+ |
 | Install | `pip install "alembic-gauntlet[asyncio]"` · extras: `asyncio` (pytest-asyncio), `testcontainers` |
-| Also install | an async PostgreSQL driver (`asyncpg`); `pytest-asyncio` comes with the `asyncio` extra and has to run in `asyncio_mode = "auto"` |
+| Also install | a PostgreSQL driver: `asyncpg`, `psycopg` or `psycopg2`; `pytest-asyncio` comes with the `asyncio` extra and has to run in `asyncio_mode = "auto"` |
 | Entry point | `MigrationTestBase` — inherit it, supply two fixtures, get seven tests |
 | Pytest plugin | `alembic_gauntlet.fixtures` is registered under `pytest11`, so `alembic_config`, `isolated_migration_db_url` and `migration_engine` exist with no import and no conftest entry |
-| Async / sync | everything that touches the database is a coroutine over an `AsyncEngine`; the naming, diff and validation helpers are ordinary sync functions |
+| Async / sync | everything that touches the database is a coroutine over an `AsyncEngine`, or over a plain `Engine` when the driver has no async mode (psycopg2); the naming, diff and validation helpers are ordinary sync functions |
 | Source | <https://github.com/bedrock-python/alembic-gauntlet> |
 
 ## How to read this page
@@ -45,22 +45,23 @@ comparisons — are public, so you can write your own checks with them.
 
 **It does not** create the database, write your `env.py`, or run migrations anywhere but a
 test. It never shells out to the `alembic` command; it drives `alembic.command` in-process
-on a connection it injects. There is no sync API and no non-PostgreSQL support: schema
-isolation, the reserved-word check and the constraint inspection are PostgreSQL. It seeds
-no data, asserts nothing about your data, and cleans up nothing outside the schema it
+on a connection it injects. The functions are coroutines whichever kind of engine they get,
+and there is no non-PostgreSQL support: schema isolation, the reserved-word check and the
+constraint inspection are PostgreSQL. It seeds no data, asserts nothing about your data, and cleans up nothing outside the schema it
 created.
 
 ## Mental model
 
 Five nouns and one contract.
 
-* **Two fixtures are yours.** `migration_db_url` — an async DSN to a live PostgreSQL —
+* **Two fixtures are yours.** `migration_db_url` — a DSN of a live PostgreSQL —
   and `orm_metadata` — the `MetaData` your models hang off. Everything else has a default.
 * **`alembic_config`** comes from the plugin: `Config("alembic.ini")` read from the
   process working directory, with `script_location` defaulting to `migrations` when the
   ini leaves it empty. Override the fixture when your ini lives elsewhere.
 * **`migration_engine`** comes from the plugin: `create_async_engine(isolated_migration_db_url,
-  poolclass=NullPool)`, function-scoped, disposed after each test. `NullPool` is the point
+  poolclass=NullPool)`, or `create_engine` when the driver in the DSN has no async mode,
+  function-scoped, disposed after each test. `NullPool` is the point
   — no connection is reused between tests, which is what makes parallel runs safe.
 * **`isolated_migration_schema`** comes from `MigrationSchemaMixin`: a fresh
   `test_mig_<8 hex chars>` schema created on its own engine, yielded to the test, then
@@ -170,12 +171,12 @@ keyword-only too, a sequence of schema names put on the `search_path` after
 
 | Fixture | Provided by | Scope | Value |
 |---|---|---|---|
-| `migration_db_url` | **you** | yours, session is usual | async DSN to a live PostgreSQL |
+| `migration_db_url` | **you** | yours, session is usual | DSN of a live PostgreSQL, with an async or a sync driver |
 | `orm_metadata` | **you** | yours | `MetaData` of your models |
-| `migration_db_url` | `alembic_gauntlet.contrib.testcontainers`, imported into a conftest | session | starts `postgres:17-alpine`, yields its DSN rewritten to `postgresql+asyncpg://` |
+| `migration_db_url` | `alembic_gauntlet.contrib.testcontainers`, imported into a conftest | session | starts `postgres:17-alpine`, yields its DSN with the first driver installed of `asyncpg`, `psycopg` and `psycopg2` |
 | `alembic_config` | plugin (`alembic_gauntlet.fixtures`) | function | `Config("alembic.ini")` from the CWD; `FileNotFoundError` if it is not there |
 | `isolated_migration_db_url` | plugin | function | `migration_db_url`, or the URL of the test's own database when `migration_isolation` is `"database"` |
-| `migration_engine` | plugin | function | `AsyncEngine` with `NullPool` on `isolated_migration_db_url`, disposed afterwards |
+| `migration_engine` | plugin | function | `AsyncEngine` with `NullPool` on `isolated_migration_db_url`, disposed afterwards; a plain `Engine` for a driver with no async mode |
 | `isolated_migration_schema` | `MigrationSchemaMixin` | function | `test_mig_<8 hex chars>`, dropped with `CASCADE`; `public` when `migration_isolation` is `"database"` |
 
 ### The seven tests
@@ -249,11 +250,12 @@ and `pk_constraint`.
    natively supported* and the fixtures arrive as unawaited generators. Auto mode is a
    requirement, not a preference, and pytest-asyncio is not a hard dependency of this
    package — take it from the `asyncio` extra or install it yourself.
-2. **The DSN must be async.** `create_async_engine` is called on `migration_db_url`
-   verbatim, so `postgresql+asyncpg://…` (or another async driver) and the driver
-   installed. A bare `postgresql://…` selects psycopg2 and never reaches the database:
-   `InvalidRequestError: The asyncio extension requires an async driver` where psycopg2 is
-   installed, `ModuleNotFoundError` where it is not.
+2. **The driver in the DSN decides what `migration_engine` is.** `postgresql+asyncpg://…`
+   and `postgresql+psycopg://…` give an `AsyncEngine`, `postgresql+psycopg2://…` a plain
+   `Engine`: `with migration_engine.connect() as conn`, no `await` and no `run_sync`. The
+   library's functions take both and are awaited either way. Name the driver the project's
+   migrations run with in production, and have it installed. A bare `postgresql://…` is
+   SQLAlchemy's default: psycopg2 before 2.1, psycopg since.
 3. **Your `env.py` decides whether any of this is real.** It must run on
    `config.attributes["connection"]` when that key is present, and must pass
    `version_table_schema=target_schema` and `SET LOCAL search_path` to
@@ -428,11 +430,11 @@ async with migration_engine.connect() as conn:
 ```
 
 ```python
-# WRONG — a sync DSN, and strict-mode pytest-asyncio
+# WRONG — a DSN that leaves the driver to SQLAlchemy's default, and strict-mode pytest-asyncio
 def migration_db_url() -> str:
     return "postgresql://postgres:postgres@localhost:5432/test_db"
 
-# RIGHT — an async driver, and auto mode in pyproject.toml
+# RIGHT — the driver named, and auto mode in pyproject.toml
 def migration_db_url() -> str:
     return "postgresql+asyncpg://postgres:postgres@localhost:5432/test_db"
 # [tool.pytest.ini_options]
@@ -493,8 +495,8 @@ Every exception derives from `SchemaValidationError`, and all of them come out o
 
 Everything else surfaces as what raised it: `FileNotFoundError` from the default
 `alembic_config`, `ImportError` from the testcontainers fixture without the extra,
-Alembic's own `CommandError` for a bad revision, SQLAlchemy's `InvalidRequestError` for a
-sync DSN, and `AssertionError` for a check that failed.
+Alembic's own `CommandError` for a bad revision, `ModuleNotFoundError` for a driver that is
+not installed, and `AssertionError` for a check that failed.
 
 ## Documentation map
 

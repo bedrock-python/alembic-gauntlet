@@ -17,6 +17,7 @@ Requires the optional extra::
 from __future__ import annotations
 
 from collections.abc import Generator
+from importlib.util import find_spec
 from typing import TYPE_CHECKING
 
 import pytest
@@ -39,9 +40,16 @@ def _import_postgres_container() -> type[PostgresContainer]:
     return PostgresContainer
 
 
+def _installed_driver() -> str:
+    # asyncpg when nothing is installed, so that the error names the driver the docs recommend.
+    return next((driver for driver in ("asyncpg", "psycopg", "psycopg2") if find_spec(driver)), "asyncpg")
+
+
 @pytest.fixture(scope="session")
 def migration_db_url() -> Generator[str, None, None]:
-    """Start a PostgreSQL 17 container and yield its async DSN.
+    """Start a PostgreSQL 17 container and yield its DSN.
+
+    The driver in it is the first one installed of asyncpg, psycopg and psycopg2.
 
     The container is stopped automatically at the end of the test session.
 
@@ -51,5 +59,5 @@ def migration_db_url() -> Generator[str, None, None]:
     container_class = _import_postgres_container()
     with container_class("postgres:17-alpine") as pg:
         dsn = pg.get_connection_url()
-        # testcontainers returns a psycopg2 URL; swap the driver for asyncpg.
-        yield dsn.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
+        # testcontainers returns a psycopg2 URL, whatever is installed.
+        yield dsn.replace("postgresql+psycopg2://", f"postgresql+{_installed_driver()}://", 1)

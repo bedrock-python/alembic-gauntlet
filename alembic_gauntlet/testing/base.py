@@ -20,12 +20,12 @@ class MigrationTestBase(
     migration tests for free:
 
     Required fixtures:
-        - ``migration_db_url: str`` — async DSN to the test database.
+        - ``migration_db_url: str`` — DSN of the test database, with an async or a sync driver.
         - ``orm_metadata: MetaData`` — SQLAlchemy metadata of your ORM models.
 
     Auto-provided fixtures (override if needed):
         - ``alembic_config`` — reads ``alembic.ini`` from the current directory.
-        - ``migration_engine`` — async engine with NullPool.
+        - ``migration_engine`` — engine with NullPool: an ``AsyncEngine``, or an ``Engine`` for a sync driver.
         - ``isolated_migration_schema`` — unique schema per test, auto-dropped.
         - ``isolated_migration_db_url``: DSN ``migration_engine`` connects to, the test's own
           database when ``migration_isolation`` is ``"database"``.

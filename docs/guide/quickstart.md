@@ -6,7 +6,7 @@ This guide will walk you through setting up `alembic-gauntlet` for your project.
 
 - Python 3.10+
 - PostgreSQL database
-- An async PostgreSQL driver (`asyncpg`)
+- A PostgreSQL driver: `asyncpg`, `psycopg` or `psycopg2`
 - Existing Alembic migrations
 - SQLAlchemy ORM models
 
@@ -280,7 +280,8 @@ class TestMyMigrations(MigrationTestBase):
 The fixture is session-scoped, so one `postgres:17-alpine` container:
 
 - starts once per test session
-- yields its connection URL rewritten to `postgresql+asyncpg://`
+- yields its connection URL with the first driver installed of `asyncpg`, `psycopg` and
+  `psycopg2`
 - is stopped when the session ends
 
 No manual database setup required. Override `migration_db_url` in your own conftest to

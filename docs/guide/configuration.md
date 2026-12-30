@@ -34,15 +34,37 @@ def migration_db_url(self) -> str:
 
 **Scope**: Typically `session` to reuse the database URL across all tests.
 
-**Formats**: the URL goes to `create_async_engine` unchanged, so the driver has to be an
-async one and has to be installed:
+**Formats**: name the driver your application runs its migrations with, and have it installed:
 
-- `postgresql+asyncpg://user:pass@host:port/dbname` (recommended)
+- `postgresql+asyncpg://user:pass@host:port/dbname`
 - `postgresql+psycopg://user:pass@host:port/dbname` (psycopg 3, async mode)
+- `postgresql+psycopg2://user:pass@host:port/dbname`, or another driver with no async mode
 
-A driverless `postgresql://user:pass@host:port/dbname` selects psycopg2 and is rejected —
-`InvalidRequestError: The asyncio extension requires an async driver to be used` where
-psycopg2 is installed, `ModuleNotFoundError` where it is not.
+A driverless `postgresql://user:pass@host:port/dbname` selects SQLAlchemy's default, which is
+psycopg2 before SQLAlchemy 2.1 and psycopg since.
+
+### Drivers with no async mode
+
+With a sync driver such as psycopg2, `migration_engine` is a plain `sqlalchemy.Engine` instead
+of an `AsyncEngine`. The inherited tests need nothing else, and `pytest-asyncio` in auto mode is
+still required: the tests are `async def` either way. In a test of your own, use the engine
+without `await`, and still await the library's functions, which take both kinds:
+
+```python
+from sqlalchemy import Engine, text
+
+
+async def test_backfill(self, alembic_config, migration_engine: Engine, isolated_migration_schema: str) -> None:
+    await run_alembic_upgrade(migration_engine, alembic_config, target_schema=isolated_migration_schema)
+
+    with migration_engine.connect() as conn:
+        count = conn.scalar(text(f'SELECT count(*) FROM "{isolated_migration_schema}".users'))
+    assert count == 0
+```
+
+Use the driver production uses. psycopg2 puts the parameters into the statement on the client,
+asyncpg and psycopg send them to the server apart from it, so a statement can work with one and
+fail with the other.
 
 ## Optional fixtures
 
@@ -70,7 +92,7 @@ def alembic_config(self) -> Config:
 
 ### migration_engine
 
-**Purpose**: Provide custom AsyncEngine for migrations.
+**Purpose**: Provide a custom engine for migrations, an `AsyncEngine` or a plain `Engine`.
 
 ```python
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
